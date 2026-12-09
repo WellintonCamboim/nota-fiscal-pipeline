@@ -110,6 +110,13 @@ describe('docker-compose.yml e Dockerfile: endurecimento', () => {
     expect(apiBlock).toContain('logging: *logging');
   });
 
+  it('o .env.example reproduz a demonstração do compose (quem o copia não desliga o provedor nem a UI)', () => {
+    const example = read('.env.example');
+
+    expect(example).toMatch(/^SIMULATED_PROVIDER=true$/m);
+    expect(example).toMatch(/^DOCS_ENABLED=true$/m);
+  });
+
   it('a imagem leva a especificação OpenAPI que a UI serve', () => {
     expect(dockerfile).toContain('COPY docs/openapi.yaml ./docs/openapi.yaml');
   });
