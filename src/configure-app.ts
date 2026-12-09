@@ -1,6 +1,8 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
+import { AppConfig } from './config/app-config.js';
+import { configureDocs } from './configure-docs.js';
 import { HttpErrorFilter } from './interfaces/http/http-error.filter.js';
 
 /**
@@ -30,4 +32,6 @@ export function configureApp(app: NestExpressApplication): void {
   });
   app.useBodyParser('json', { limit: MAX_BODY_SIZE });
   app.useGlobalFilters(new HttpErrorFilter());
+  // Documentação interativa: só se DOCS_ENABLED=true. Registrada depois do helmet, que a protege também.
+  if (app.get(AppConfig).docsEnabled) configureDocs(app);
 }

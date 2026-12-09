@@ -154,7 +154,7 @@ describe('AGENTS.md e CLAUDE.md', () => {
   it('todo caminho do repositório citado entre crases existe', () => {
     const paths = [
       ...agents.matchAll(
-        /`((?:src|test|prisma|scripts|\.github)\/[A-Za-z0-9_./-]+)`/g,
+        /`((?:src|test|prisma|scripts|docs|\.github)\/[A-Za-z0-9_./-]+)`/g,
       ),
       ...agents.matchAll(/`([A-Za-z0-9_-]+\.(?:md|yml|json)|\.env\.example)`/g),
     ].map((m) => m[1]);
@@ -219,20 +219,18 @@ describe('contrato de erros documentado', () => {
   });
 });
 
-describe('observabilidade documentada', () => {
-  const section = (lang: 'pt' | 'en'): string => {
-    const text = docs[lang];
-    const start = text.indexOf(
-      lang === 'pt' ? '## Observabilidade' : '## Observability',
-    );
-    return text.slice(start, text.indexOf('\n## ', start + 5));
-  };
+describe('observabilidade documentada (docs/)', () => {
+  const docFile = {
+    pt: 'docs/observabilidade.md',
+    en: 'docs/observability.md',
+  } as const;
+  const doc = (lang: 'pt' | 'en'): string => read(docFile[lang]);
   const events = Object.values(LogEvents) as string[];
 
   it.each(languages)(
     '[%s] o quadro de eventos documenta exatamente o catálogo do código',
     (lang) => {
-      const text = section(lang);
+      const text = doc(lang);
 
       for (const event of events) {
         expect(text, `evento ${event}`).toContain(`\`${event}\``);
@@ -256,7 +254,7 @@ describe('observabilidade documentada', () => {
   it.each(languages)(
     '[%s] os eventos `<worker>.failed` citados correspondem aos workers do código',
     (lang) => {
-      const text = section(lang);
+      const text = doc(lang);
       const workers = ['outbox-relay', 'result-consumer', 'simulated-provider'];
       const code = [
         'src/interfaces/workers/outbox-relay.ts',
@@ -277,11 +275,55 @@ describe('observabilidade documentada', () => {
 
   it('as consultas SQL do roteiro são as mesmas nos dois idiomas', () => {
     const queries = (lang: 'pt' | 'en'): string[] =>
-      [...section(lang).matchAll(/```sql\n([\s\S]*?)```/g)].map((m) =>
-        m[1].trim(),
-      );
+      [...doc(lang).matchAll(/```sql\n([\s\S]*?)```/g)].map((m) => m[1].trim());
 
     expect(queries('pt').length).toBeGreaterThanOrEqual(8);
     expect(queries('en')).toEqual(queries('pt'));
   });
+
+  it('os dois documentos têm a mesma estrutura (títulos e blocos de código)', () => {
+    expect(headings(doc('en'), 2)).toHaveLength(headings(doc('pt'), 2).length);
+    expect(fences(doc('en'))).toEqual(fences(doc('pt')));
+  });
+
+  it('cada documento aponta para o outro idioma e volta ao README do seu idioma', () => {
+    expect(doc('pt')).toContain('(observability.md)');
+    expect(doc('en')).toContain('(observabilidade.md)');
+    expect(doc('pt')).toContain('(../README.md#observabilidade)');
+    expect(doc('en')).toContain('(../README.en.md#observability)');
+  });
+
+  it.each(languages)(
+    '[%s] o README resume a observabilidade e aponta para o documento',
+    (lang) => {
+      expect(docs[lang]).toContain(`(${docFile[lang]})`);
+    },
+  );
+});
+
+describe('links relativos entre documentos', () => {
+  const files = [
+    'README.md',
+    'README.en.md',
+    'docs/observabilidade.md',
+    'docs/observability.md',
+    'AGENTS.md',
+  ];
+
+  it.each(files)(
+    '[%s] todo link relativo aponta para um arquivo que existe',
+    (file) => {
+      const text = read(file);
+      const dir = resolve(ROOT, file, '..');
+      const links = [...text.matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)]
+        .map((m) => m[1])
+        .filter((target) => !/^[a-z]+:/i.test(target));
+
+      for (const target of new Set(links)) {
+        expect(existsSync(resolve(dir, target)), `${file} → ${target}`).toBe(
+          true,
+        );
+      }
+    },
+  );
 });

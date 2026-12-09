@@ -110,6 +110,26 @@ describe('docker-compose.yml e Dockerfile: endurecimento', () => {
     expect(apiBlock).toContain('logging: *logging');
   });
 
+  it('a imagem leva a especificação OpenAPI que a UI serve', () => {
+    expect(dockerfile).toContain('COPY docs/openapi.yaml ./docs/openapi.yaml');
+  });
+
+  it('a instalação da imagem não roda scripts de pacotes (telemetria do Scarf, entre outros)', () => {
+    expect(dockerfile).toMatch(/npm ci --omit=dev --ignore-scripts/);
+  });
+
+  it('o package.json desliga a telemetria do Scarf (dependência do swagger-ui-dist)', () => {
+    const pkg = JSON.parse(read('package.json')) as {
+      scarfSettings?: { enabled?: boolean };
+    };
+
+    expect(pkg.scarfSettings?.enabled).toBe(false);
+  });
+
+  it('o compose liga a documentação interativa (o ambiente de demonstração)', () => {
+    expect(apiBlock).toMatch(/DOCS_ENABLED: \$\{DOCS_ENABLED:-true\}/);
+  });
+
   it('o processo da imagem não é root', () => {
     expect(dockerfile).toMatch(/^USER node$/m);
   });

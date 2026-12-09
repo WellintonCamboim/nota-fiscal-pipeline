@@ -3,6 +3,7 @@ import { AppConfig } from './app-config.js';
 const KEYS = [
   'WORKERS_ENABLED',
   'SIMULATED_PROVIDER',
+  'DOCS_ENABLED',
   'WORKER_INTERVAL_MS',
   'QUEUE_VISIBILITY_TIMEOUT_MS',
   'QUEUE_MAX_ATTEMPTS',
@@ -33,6 +34,7 @@ describe('AppConfig', () => {
     expect(config).toMatchObject({
       workersEnabled: true,
       simulatedProviderEnabled: false,
+      docsEnabled: false,
       workerIntervalMs: 1000,
       queueVisibilityTimeoutMs: 30_000,
       queueMaxAttempts: 5,
@@ -48,6 +50,15 @@ describe('AppConfig', () => {
     }
     process.env.SIMULATED_PROVIDER = 'true';
     expect(new AppConfig().simulatedProviderEnabled).toBe(true);
+  });
+
+  it('a documentação interativa só liga com o texto exato "true"', () => {
+    for (const value of ['1', 'TRUE', 'yes', '']) {
+      process.env.DOCS_ENABLED = value;
+      expect(new AppConfig().docsEnabled).toBe(false);
+    }
+    process.env.DOCS_ENABLED = 'true';
+    expect(new AppConfig().docsEnabled).toBe(true);
   });
 
   it('os workers só desligam com o texto exato "false"', () => {

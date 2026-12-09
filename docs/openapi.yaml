@@ -1,0 +1,500 @@
+openapi: 3.0.3
+
+info:
+  title: nota-fiscal-pipeline
+  version: 1.0.0
+  description: |
+    Recebe a **chave de acesso** (44 dígitos) de uma nota fiscal, grava a nota como incompleta e pede o
+    enriquecimento a um provedor externo **por mensagens**. Só depois que o resultado volta a nota é
+    aprovada ou rejeitada.
+
+    ## Como a nota é decidida
+
+    O `POST /invoices` **nunca chama o provedor** e **nunca aprova**: ele grava a nota em `ANALISE` e
+    registra a mensagem de ida, na mesma transação. O resto acontece depois, em segundo plano. Por isso,
+    depois do `POST`, consulte a nota com o `GET /invoices/{id}` até o status sair de `ANALISE`.
+
+    ```
+    ANALISE ──► APROVADA    (resultado completo e a nota não está cancelada)
+            └─► REJEITADA   (cancelada, ou dado ausente ou inválido; o motivo fica gravado)
+    ```
+
+    `APROVADA` e `REJEITADA` são estados **finais**: um resultado posterior para a mesma nota é ignorado.
+
+    ## Idempotência
+
+    A mesma chave **nunca gera duas notas**. Repetir o `POST` com uma chave que já existe devolve `200` com
+    a **mesma nota** e não cria nenhuma mensagem nova, então é seguro repetir a chamada depois de um
+    timeout.
+
+    ## Passo a passo com curl
+
+    ```bash
+    # 1. Cadastre a nota. A resposta é 201, com status ANALISE e o id da nota.
+    curl -s -X POST http://localhost:3000/invoices \
+      -H 'content-type: application/json' \
+      -d '{"accessKey":"35241112345678000195550010000001011000000017"}'
+
+    # 2. Consulte a nota pelo id devolvido, até o status sair de ANALISE (poucos segundos).
+    curl -s http://localhost:3000/invoices/<id>
+
+    # 3. Repita o passo 1 com a mesma chave: 200 e a mesma nota, sem criar nada de novo.
+    ```
+
+    Prefere clicar? Em cada operação abaixo, **Try it out** executa a chamada e mostra o `curl` gerado.
+
+    ## Provedor simulado (ligado no `docker compose`)
+
+    O cenário é escolhido pelo **último dígito do código numérico da chave** (o dígito logo antes do dígito
+    verificador). Os dados (CNPJ, valor, data) saem da própria chave, sem aleatoriedade. Use as chaves
+    prontas nos exemplos do `POST /invoices`:
+
+    | Último dígito do código | Cenário | Resultado esperado |
+    |---|---|---|
+    | qualquer outro | aprovada | `APROVADA` |
+    | `6` | aprovada, resposta entregue **duas vezes** | `APROVADA` (a cópia é ignorada) |
+    | `7` | cancelada | `REJEITADA`: `Nota cancelada` |
+    | `8` | incompleta (sem CNPJ) | `REJEITADA`: `Payload incompleto: campo 'cnpj' ausente` |
+    | `9` | o provedor não responde | segue em `ANALISE` |
+
+    ## Erros
+
+    **Todo erro** tem o mesmo formato, `{ "code": "...", "message": "..." }`, e nada além disso. O `code` é
+    estável e em inglês; a `message` é texto para humanos, em português. Um erro inesperado nunca traz
+    detalhe: ele vai só para o log do servidor.
+
+    ## Limites e segurança
+
+    - O corpo da requisição tem no máximo **10 KB** (acima disso, `413`).
+    - Esta API **não tem autenticação**: como a chave de acesso não é segredo, qualquer cliente que a
+      conheça pode cadastrá-la e ler o resultado. Em produção ela ficaria atrás de um gateway.
+    - Toda resposta leva `Cache-Control: no-store` e os cabeçalhos de segurança do `helmet`.
+  license:
+    name: UNLICENSED
+
+servers:
+  - url: /
+    description: O mesmo servidor que serve esta documentação
+
+tags:
+  - name: Notas
+    description: Cadastro da chave de acesso e consulta do resultado.
+  - name: Saúde
+    description: Verificação de que a API alcança o banco.
+
+paths:
+  /invoices:
+    post:
+      tags: [Notas]
+      operationId: createInvoice
+      summary: Cadastra uma nota pela chave de acesso
+      description: |
+        Valida a chave (44 dígitos e dígito verificador módulo 11), grava a nota em `ANALISE` e registra a
+        mensagem de ida para o provedor, **na mesma transação**. Responde `201` na criação.
+
+        Se a chave **já existe**, responde `200` com a mesma nota e **não** cria mensagem nova (retry
+        seguro). Nada é aprovado nem publicado dentro do request.
+
+        Campos que o cliente envie além de `accessKey` (por exemplo `status` ou `id`) são **ignorados**.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInvoiceRequest'
+            examples:
+              aprovada:
+                summary: Cenário aprovada
+                description: O provedor simulado responde com um resultado completo. A nota vira `APROVADA`.
+                value:
+                  accessKey: '35241112345678000195550010000001011000000017'
+              duplicada:
+                summary: Cenário resposta duplicada
+                description: Termina `APROVADA`; a segunda cópia da resposta do provedor é ignorada.
+                value:
+                  accessKey: '35241112345678000195550010000001061000000064'
+              cancelada:
+                summary: Cenário cancelada
+                description: Termina `REJEITADA` com o motivo `Nota cancelada`.
+                value:
+                  accessKey: '35241112345678000195550010000001071000000070'
+              incompleta:
+                summary: Cenário incompleta
+                description: Termina `REJEITADA`, pois o resultado veio sem CNPJ.
+                value:
+                  accessKey: '35241112345678000195550010000001081000000085'
+              silenciosa:
+                summary: Cenário silenciosa
+                description: O provedor não responde, e a nota fica em `ANALISE`.
+                value:
+                  accessKey: '35241112345678000195550010000001091000000090'
+      responses:
+        '201':
+          description: Nota criada, em `ANALISE`, sem data de aprovação.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+              examples:
+                recemCriada:
+                  summary: Nota recém-criada
+                  value:
+                    id: 99d0c0be-6e2e-49d9-b762-2f0cb9aa99ac
+                    accessKey: '35241112345678000195550010000001011000000017'
+                    status: ANALISE
+                    cnpj: null
+                    amount: null
+                    issueDate: null
+                    cancelled: null
+                    rejectionReason: null
+                    approvedAt: null
+                    rejectedAt: null
+                    createdAt: '2026-12-09T13:51:38.495Z'
+                    updatedAt: '2026-12-09T13:51:38.495Z'
+        '200':
+          description: |
+            A chave já existia. Devolve a **mesma nota**, no estado em que ela está agora, e não cria
+            mensagem nova.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+              examples:
+                jaDecidida:
+                  summary: Nota que já foi aprovada
+                  value:
+                    id: 99d0c0be-6e2e-49d9-b762-2f0cb9aa99ac
+                    accessKey: '35241112345678000195550010000001011000000017'
+                    status: APROVADA
+                    cnpj: '12345678000195'
+                    amount: '2.01'
+                    issueDate: '2024-11-15T15:00:00.000Z'
+                    cancelled: false
+                    rejectionReason: null
+                    approvedAt: '2026-12-09T13:51:39.892Z'
+                    rejectedAt: null
+                    createdAt: '2026-12-09T13:51:38.495Z'
+                    updatedAt: '2026-12-09T13:51:39.897Z'
+        '400':
+          description: Chave inválida ou requisição malformada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                chaveAusente:
+                  summary: Sem a chave, ou não é texto
+                  value:
+                    code: access_key_missing
+                    message: A chave de acesso é obrigatória
+                chaveCurta:
+                  summary: Não tem 44 caracteres
+                  value:
+                    code: access_key_invalid_length
+                    message: A chave de acesso deve ter 44 dígitos
+                chaveNaoNumerica:
+                  summary: Tem algo além de dígitos
+                  value:
+                    code: access_key_not_numeric
+                    message: A chave de acesso deve conter apenas dígitos
+                digitoVerificadorInvalido:
+                  summary: O dígito verificador (módulo 11) não confere
+                  value:
+                    code: access_key_invalid_check_digit
+                    message: O dígito verificador da chave de acesso é inválido
+                jsonMalformado:
+                  summary: O corpo não é um JSON válido
+                  value:
+                    code: bad_request
+                    message: Requisição inválida
+        '413':
+          description: O corpo da requisição passa de 10 KB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: payload_too_large
+                message: O corpo da requisição é grande demais
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /invoices/{id}:
+    get:
+      tags: [Notas]
+      operationId: getInvoice
+      summary: Consulta uma nota pelo id
+      description: |
+        Use depois do `POST /invoices` para acompanhar a nota: ela começa em `ANALISE` e, quando o
+        resultado do provedor chega, passa para `APROVADA` ou `REJEITADA` (com o motivo). Costuma levar
+        poucos segundos.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: O `id` devolvido pelo `POST /invoices`.
+          schema:
+            type: string
+            format: uuid
+          example: 99d0c0be-6e2e-49d9-b762-2f0cb9aa99ac
+      responses:
+        '200':
+          description: A nota.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+              examples:
+                emAnalise:
+                  summary: Ainda em análise (o provedor não respondeu, ou ainda não deu tempo)
+                  value:
+                    id: 251377b0-ed01-4a28-8c45-7e71f68acdad
+                    accessKey: '35241112345678000195550010000001091000000090'
+                    status: ANALISE
+                    cnpj: null
+                    amount: null
+                    issueDate: null
+                    cancelled: null
+                    rejectionReason: null
+                    approvedAt: null
+                    rejectedAt: null
+                    createdAt: '2026-12-09T16:02:00.027Z'
+                    updatedAt: '2026-12-09T16:02:00.027Z'
+                aprovada:
+                  summary: Aprovada
+                  value:
+                    id: 99d0c0be-6e2e-49d9-b762-2f0cb9aa99ac
+                    accessKey: '35241112345678000195550010000001011000000017'
+                    status: APROVADA
+                    cnpj: '12345678000195'
+                    amount: '2.01'
+                    issueDate: '2024-11-15T15:00:00.000Z'
+                    cancelled: false
+                    rejectionReason: null
+                    approvedAt: '2026-12-09T13:51:39.892Z'
+                    rejectedAt: null
+                    createdAt: '2026-12-09T13:51:38.495Z'
+                    updatedAt: '2026-12-09T13:51:39.897Z'
+                rejeitadaCancelada:
+                  summary: Rejeitada porque a nota está cancelada
+                  value:
+                    id: 4b1b1c0c-5d51-4a8b-9a4f-2f0b8d3a9c11
+                    accessKey: '35241112345678000195550010000001071000000070'
+                    status: REJEITADA
+                    cnpj: null
+                    amount: null
+                    issueDate: null
+                    cancelled: null
+                    rejectionReason: Nota cancelada
+                    approvedAt: null
+                    rejectedAt: '2026-12-09T13:51:40.120Z'
+                    createdAt: '2026-12-09T13:51:38.700Z'
+                    updatedAt: '2026-12-09T13:51:40.125Z'
+                rejeitadaIncompleta:
+                  summary: Rejeitada porque o resultado veio incompleto
+                  value:
+                    id: 7c2f5a64-3f0e-4c7d-8f35-0d6f1a3b2e90
+                    accessKey: '35241112345678000195550010000001081000000085'
+                    status: REJEITADA
+                    cnpj: null
+                    amount: null
+                    issueDate: null
+                    cancelled: null
+                    rejectionReason: "Payload incompleto: campo 'cnpj' ausente"
+                    approvedAt: null
+                    rejectedAt: '2026-12-09T13:51:40.130Z'
+                    createdAt: '2026-12-09T13:51:38.710Z'
+                    updatedAt: '2026-12-09T13:51:40.135Z'
+        '400':
+          description: O id não é um UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: invalid_invoice_id
+                message: O identificador da nota deve ser um UUID
+        '404':
+          description: Não existe nota com esse id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: invoice_not_found
+                message: Nota não encontrada
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /health:
+    get:
+      tags: [Saúde]
+      operationId: getHealth
+      summary: Verifica se a API alcança o banco
+      description: Usado pelo `healthcheck` do Docker. Só o status HTTP importa para ele.
+      responses:
+        '200':
+          description: A API e o banco estão de pé.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: ok
+                database: up
+        '503':
+          description: A API não alcança o banco.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: database_unavailable
+                message: O banco de dados está indisponível
+
+components:
+  schemas:
+    CreateInvoiceRequest:
+      type: object
+      required: [accessKey]
+      properties:
+        accessKey:
+          $ref: '#/components/schemas/AccessKey'
+
+    AccessKey:
+      type: string
+      pattern: '^[0-9]{44}$'
+      minLength: 44
+      maxLength: 44
+      description: |
+        Chave de acesso da nota: **44 dígitos**, sendo o último o dígito verificador (módulo 11 dos 43
+        anteriores). Os dígitos 7 a 20 são o CNPJ do emitente. A chave **não é corrigida**: espaços
+        sobrando ou outros caracteres são recusados.
+      example: '35241112345678000195550010000001011000000017'
+
+    Invoice:
+      type: object
+      description: A nota fiscal e, quando já há resultado, os dados do enriquecimento.
+      required:
+        - id
+        - accessKey
+        - status
+        - cnpj
+        - amount
+        - issueDate
+        - cancelled
+        - rejectionReason
+        - approvedAt
+        - rejectedAt
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        accessKey:
+          $ref: '#/components/schemas/AccessKey'
+        status:
+          type: string
+          enum: [ANALISE, APROVADA, REJEITADA]
+          description: |
+            - `ANALISE`: nasce assim, sem data de aprovação.
+            - `APROVADA`: o resultado trouxe CNPJ, valor e data, e a nota não está cancelada.
+            - `REJEITADA`: cancelada, ou com dado ausente ou inválido; o motivo está em `rejectionReason`.
+        cnpj:
+          type: string
+          nullable: true
+          pattern: '^[0-9]{14}$'
+          description: CNPJ do emitente. Só vem preenchido em nota `APROVADA`.
+        amount:
+          type: string
+          nullable: true
+          pattern: '^[0-9]{1,13}\.[0-9]{2}$'
+          description: |
+            Valor da nota, como **texto decimal** com 2 casas (`"1500.00"`), nunca como número JSON: dinheiro
+            não passa por ponto flutuante. Só vem preenchido em nota `APROVADA`.
+        issueDate:
+          type: string
+          nullable: true
+          format: date-time
+          description: Data de emissão, em UTC. Só vem preenchida em nota `APROVADA`.
+        cancelled:
+          type: boolean
+          nullable: true
+          description: Se a nota está cancelada. Em nota `APROVADA` é sempre `false`.
+        rejectionReason:
+          type: string
+          nullable: true
+          description: |
+            Motivo da rejeição; os motivos se acumulam, separados por `; `. Só vem preenchido em nota
+            `REJEITADA`. Exemplos: `Nota cancelada`, `Payload incompleto: campo 'cnpj' ausente`.
+        approvedAt:
+          type: string
+          nullable: true
+          format: date-time
+          description: Quando a nota foi aprovada. `null` fora de `APROVADA`.
+        rejectedAt:
+          type: string
+          nullable: true
+          format: date-time
+          description: Quando a nota foi rejeitada. `null` fora de `REJEITADA`.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Error:
+      type: object
+      description: |
+        O formato de **todo** erro da API. O `code` é estável (para o programa tratar); a `message` é para
+        humanos. Nada além desses dois campos é devolvido.
+      required: [code, message]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          enum:
+            - access_key_missing
+            - access_key_invalid_length
+            - access_key_not_numeric
+            - access_key_invalid_check_digit
+            - invoice_not_found
+            - invalid_invoice_id
+            - bad_request
+            - unauthorized
+            - forbidden
+            - not_found
+            - method_not_allowed
+            - payload_too_large
+            - unsupported_media_type
+            - too_many_requests
+            - internal_error
+            - service_unavailable
+            - database_unavailable
+        message:
+          type: string
+
+    Health:
+      type: object
+      required: [status, database]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        database:
+          type: string
+          enum: [up]
+
+  responses:
+    InternalError:
+      description: |
+        Erro inesperado no servidor. O corpo é **sempre genérico**: o detalhe e a *stack* vão só para o log.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: internal_error
+            message: Erro interno do servidor

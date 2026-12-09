@@ -49,6 +49,8 @@ services:
       SIMULATED_PROVIDER: ${SIMULATED_PROVIDER:-true}
       # json (uma linha por evento) ou pretty (legível, para olhar no terminal)
       LOG_FORMAT: ${LOG_FORMAT:-json}
+      # Documentação interativa da API (Swagger UI) em /docs. Desligada fora do compose.
+      DOCS_ENABLED: ${DOCS_ENABLED:-true}
       DATABASE_URL: postgresql://${POSTGRES_USER:-nota}:${POSTGRES_PASSWORD:-nota}@db:5432/${POSTGRES_DB:-nota_fiscal}?schema=public
     ports:
       - "${API_HOST_PORT:-3000}:3000"

@@ -28,6 +28,8 @@ RUN npm ci --omit=dev --ignore-scripts \
 COPY --from=build /app/dist ./dist
 COPY prisma ./prisma
 COPY prisma.config.ts ./
+# A especificação OpenAPI é servida em /docs (se DOCS_ENABLED=true) e lida de dist/../docs.
+COPY docs/openapi.yaml ./docs/openapi.yaml
 RUN chown -R node:node /app
 USER node
 EXPOSE 3000

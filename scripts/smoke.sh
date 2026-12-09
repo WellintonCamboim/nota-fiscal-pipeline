@@ -103,5 +103,11 @@ big=$(printf '{"accessKey":"%s"}' "$(head -c 11000 /dev/zero | tr '\0' 1)")
 resp=$(curl -s -w '\n%{http_code}' -X POST "$API/invoices" -H 'content-type: application/json' -d "$big")
 if [ "$(printf '%s' "$resp" | tail -1)" = "413" ] && [ "$(printf '%s' "$resp" | head -1 | field code)" = "payload_too_large" ]; then ok "corpo de 11 KB -> 413 payload_too_large"; else fail "corpo grande: $(printf '%s' "$resp" | tail -1)"; fi
 
+# 6. Documentação interativa (o compose liga DOCS_ENABLED=true).
+code=$(curl -s -o /dev/null -w '%{http_code}' "$API/docs")
+if [ "$code" = "200" ]; then ok "GET /docs (Swagger UI) -> 200"; else fail "GET /docs: código $code"; fi
+paths=$(curl -s "$API/docs/openapi.json" | node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(Object.keys(j.paths).sort().join(','))" 2>/dev/null)
+if [ "$paths" = "/health,/invoices,/invoices/{id}" ]; then ok "GET /docs/openapi.json documenta /health, /invoices e /invoices/{id}"; else fail "especificação servida: caminhos '$paths'"; fi
+
 echo
 if [ "$failures" -eq 0 ]; then echo "Tudo certo."; else echo "$failures falha(s)."; exit 1; fi

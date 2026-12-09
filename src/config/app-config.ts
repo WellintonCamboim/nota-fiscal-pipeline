@@ -15,6 +15,11 @@ export class AppConfig {
    * Desligado por padrão: em produção quem responde é o provedor de verdade.
    */
   readonly simulatedProviderEnabled = process.env.SIMULATED_PROVIDER === 'true';
+  /**
+   * Serve a documentação interativa da API (Swagger UI) em `/docs`. Desligado por padrão:
+   * a especificação em `docs/openapi.yaml` continua disponível no repositório de qualquer forma.
+   */
+  readonly docsEnabled = process.env.DOCS_ENABLED === 'true';
   readonly workerIntervalMs = int('WORKER_INTERVAL_MS', 1000);
   /** Tempo que uma mensagem fica travada para quem a pegou, antes de ser reentregue. */
   readonly queueVisibilityTimeoutMs = int(

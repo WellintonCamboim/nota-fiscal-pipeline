@@ -16,9 +16,9 @@ import {
 } from './helpers/test-app.js';
 
 /**
- * O roteiro operacional do README (as consultas SQL) é executado aqui, contra o esquema
+ * O roteiro operacional da documentação (docs/observabilidade.md e docs/observability.md) é executado aqui, contra o esquema
  * real e com dados de verdade. Se uma coluna for renomeada, ou uma consulta ficar errada,
- * o README deixaria de funcionar: este teste falha antes.
+ * a documentação deixaria de funcionar: este teste falha antes.
  */
 const ROOT = resolve(import.meta.dirname, '..');
 const PLACEHOLDER = '00000000-0000-4000-8000-000000000000';
@@ -30,14 +30,12 @@ const SENSITIVE_COLUMNS = [
   'accesskey',
 ];
 
-const sqlBlocks = (file: string): string[] => {
-  const text = readFileSync(resolve(ROOT, file), 'utf8');
-  const start = text.search(/^## (Observabilidade|Observability)$/m);
-  const section = text.slice(start, text.indexOf('\n## ', start + 5));
-  return [...section.matchAll(/```sql\n([\s\S]*?)```/g)].map((m) =>
-    m[1].trim(),
-  );
-};
+const sqlBlocks = (file: string): string[] =>
+  [
+    ...readFileSync(resolve(ROOT, file), 'utf8').matchAll(
+      /```sql\n([\s\S]*?)```/g,
+    ),
+  ].map((m) => m[1].trim());
 
 describe('Roteiro operacional do README (consultas SQL)', () => {
   let app: INestApplication;
@@ -104,7 +102,7 @@ describe('Roteiro operacional do README (consultas SQL)', () => {
     await app.close();
   });
 
-  const files = ['README.md', 'README.en.md'];
+  const files = ['docs/observabilidade.md', 'docs/observability.md'];
 
   it.each(files)(
     '[%s] toda consulta é só de leitura (SELECT) e executa sem erro no esquema real',
