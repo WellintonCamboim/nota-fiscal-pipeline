@@ -89,5 +89,19 @@ if [ "$(printf '%s' "$bad" | field code)" = "access_key_invalid_check_digit" ]; 
 code=$(curl -s -o /dev/null -w '%{http_code}' "$API/invoices/00000000-0000-4000-8000-000000000000")
 if [ "$code" = "404" ]; then ok "nota inexistente -> 404"; else fail "nota inexistente: código $code"; fi
 
+# 5. Segurança da borda HTTP, pelo main.ts real (os testes e2e usam configureApp; só aqui se
+#    prova que o main.ts o chama).
+headers=$(curl -s -D - -o /dev/null "$API/health" | tr -d '\r' | tr 'A-Z' 'a-z')
+if printf '%s' "$headers" | grep -q '^x-powered-by:'; then fail "a resposta revela o framework (X-Powered-By)"; else ok "sem X-Powered-By"; fi
+if printf '%s' "$headers" | grep -q '^x-content-type-options: nosniff'; then ok "X-Content-Type-Options: nosniff"; else fail "falta X-Content-Type-Options: nosniff"; fi
+if printf '%s' "$headers" | grep -q '^cache-control: no-store'; then ok "Cache-Control: no-store"; else fail "falta Cache-Control: no-store"; fi
+code=$(curl -s "$API/rota-que-nao-existe" | field code)
+if [ "$code" = "not_found" ]; then ok "erro de framework no contrato único (not_found)"; else fail "404 de rota: code '$code'"; fi
+code=$(curl -s "$API/invoices/abc" | field code)
+if [ "$code" = "invalid_invoice_id" ]; then ok "id inválido -> invalid_invoice_id"; else fail "id inválido: code '$code'"; fi
+big=$(printf '{"accessKey":"%s"}' "$(head -c 11000 /dev/zero | tr '\0' 1)")
+resp=$(curl -s -w '\n%{http_code}' -X POST "$API/invoices" -H 'content-type: application/json' -d "$big")
+if [ "$(printf '%s' "$resp" | tail -1)" = "413" ] && [ "$(printf '%s' "$resp" | head -1 | field code)" = "payload_too_large" ]; then ok "corpo de 11 KB -> 413 payload_too_large"; else fail "corpo grande: $(printf '%s' "$resp" | tail -1)"; fi
+
 echo
 if [ "$failures" -eq 0 ]; then echo "Tudo certo."; else echo "$failures falha(s)."; exit 1; fi

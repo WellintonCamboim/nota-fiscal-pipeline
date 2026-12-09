@@ -50,7 +50,17 @@ export class InvoicesController {
 
   @Get(':id')
   async findOne(
-    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param(
+      'id',
+      new ParseUUIDPipe({
+        exceptionFactory: () =>
+          new BadRequestException({
+            code: 'invalid_invoice_id',
+            message: 'O identificador da nota deve ser um UUID',
+          }),
+      }),
+    )
+    id: string,
   ): Promise<InvoiceResponse> {
     const invoice = await this.getInvoice.execute(id);
     if (!invoice) {

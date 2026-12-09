@@ -66,3 +66,53 @@ describe('CI (GitHub Actions)', () => {
     expect(workflow).toMatch(/if: always\(\)\n\s+run: docker compose down -v/);
   });
 });
+
+describe('docker-compose.yml e Dockerfile: endurecimento', () => {
+  const compose = read('docker-compose.yml');
+  const dockerfile = read('Dockerfile');
+  /** O trecho do serviço `api` (do seu título até o próximo bloco de nível 1). */
+  const apiBlock = compose.slice(
+    compose.indexOf('\n  api:'),
+    compose.indexOf('\nvolumes:'),
+  );
+
+  it('a API roda com sistema de arquivos somente leitura (só /tmp gravável)', () => {
+    expect(apiBlock).toMatch(/^ {4}read_only: true$/m);
+    expect(apiBlock).toMatch(/tmpfs:\n\s+- \/tmp$/m);
+  });
+
+  it('a API não tem nenhuma capability e não pode ganhar privilégios', () => {
+    expect(apiBlock).toMatch(/cap_drop:\n\s+- ALL$/m);
+    expect(apiBlock).toContain('no-new-privileges:true');
+    expect(compose).not.toMatch(/privileged:\s*true/);
+  });
+
+  it('os serviços reiniciam sozinhos se caírem', () => {
+    expect(apiBlock).toMatch(/restart: unless-stopped/);
+    expect(compose.slice(0, compose.indexOf('\n  api:'))).toMatch(
+      /restart: unless-stopped/,
+    );
+  });
+
+  it('o banco só escuta em 127.0.0.1 (a senha é de desenvolvimento)', () => {
+    expect(compose).toMatch(/"127\.0\.0\.1:\$\{DB_HOST_PORT:-5433\}:5432"/);
+  });
+
+  it('o processo da imagem não é root', () => {
+    expect(dockerfile).toMatch(/^USER node$/m);
+  });
+
+  it('a imagem é autocontida: o motor do Prisma é baixado no build, não na subida', () => {
+    expect(dockerfile).toContain('npm rebuild @prisma/engines');
+    expect(dockerfile).toMatch(/CHECKPOINT_DISABLE=1/);
+  });
+
+  it('a subida não usa npx (que grava cache em disco e consulta a rede)', () => {
+    const cmd = dockerfile
+      .split('\n')
+      .filter((line) => line.startsWith('CMD'))
+      .join('\n');
+    expect(cmd).toContain('./node_modules/.bin/prisma migrate deploy');
+    expect(cmd).not.toContain('npx');
+  });
+});

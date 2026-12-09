@@ -25,8 +25,12 @@ describe('HealthController', () => {
     const controller = controllerWith(async () => {
       throw new Error('connection refused');
     });
-    await expect(controller.check()).rejects.toBeInstanceOf(
-      ServiceUnavailableException,
-    );
+    const error = await controller.check().catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ServiceUnavailableException);
+    expect((error as ServiceUnavailableException).getResponse()).toEqual({
+      code: 'database_unavailable',
+      message: 'O banco de dados está indisponível',
+    });
   });
 });

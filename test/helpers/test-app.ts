@@ -1,6 +1,8 @@
 import type { INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../../src/app.module.js';
+import { CREATE_APP_OPTIONS, configureApp } from '../../src/configure-app.js';
 import { ApplyEnrichmentResult } from '../../src/application/use-cases/apply-enrichment-result.js';
 import { ResultConsumer } from '../../src/interfaces/workers/result-consumer.js';
 import { SimulatedProvider } from '../../src/simulated-provider/simulated-provider.js';
@@ -29,7 +31,10 @@ export async function createTestApp(): Promise<TestApp> {
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],
   }).compile();
-  const app = moduleRef.createNestApplication();
+  // A mesma configuração de segurança e de erros que o main.ts aplica em produção.
+  const app =
+    moduleRef.createNestApplication<NestExpressApplication>(CREATE_APP_OPTIONS);
+  configureApp(app);
   // Testes silenciosos: o Nest loga os erros 500 que alguns testes provocam de propósito.
   // Para depurar, rode com E2E_LOGS=1.
   if (!process.env.E2E_LOGS) app.useLogger(false);

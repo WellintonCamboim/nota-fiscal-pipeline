@@ -80,6 +80,28 @@ describe('PeriodicTask', () => {
     await task.stop();
   });
 
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['um número', 42],
+  ])(
+    'rejeição com %s (sem Error) é logada e o laço continua',
+    async (_name, reason) => {
+      const run = vi
+        .fn()
+        .mockRejectedValueOnce(reason)
+        .mockResolvedValue(undefined);
+      const task = new PeriodicTask('t', INTERVAL, run);
+
+      task.start();
+      await vi.advanceTimersByTimeAsync(INTERVAL * 3);
+
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(errorLog).toHaveBeenCalledTimes(1);
+      await task.stop();
+    },
+  );
+
   it('uma exceção síncrona em run() também não derruba o processo', async () => {
     const run = vi
       .fn<() => Promise<unknown>>()

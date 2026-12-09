@@ -50,6 +50,9 @@ Ao acrescentar comportamento, ponha a regra no domínio, o fluxo num caso de uso
 - **Commits:** Conventional Commits em inglês (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`).
 - **ESM:** imports relativos terminam em `.js`; use `import.meta.dirname`, não `__dirname`; mocks são `vi.fn()` (Vitest), não Jest.
 - TypeScript strict. `no-explicit-any` é erro de lint; sem `@ts-ignore` e sem `console.*` em código de produção. Os logs são uma linha de JSON por evento, com eventos nomeados (`invoice.created`, …); `LOG_FORMAT=pretty` para ler localmente.
+- **Erros:** todo erro HTTP sai como `{ code, message }` pelo filtro global (`src/interfaces/http/http-error.filter.ts`). Um erro novo de domínio lança `HttpException` com `{ code, message }`; **nunca** devolva ao cliente o texto de uma exceção (vai só para o log). `describeError` roda dentro de `catch`, então nunca pode lançar.
+- **Configuração HTTP:** `helmet`, o limite do corpo (10 KB) e o filtro de erros ficam em `src/configure-app.ts`, usado pelo `main.ts` **e** pelos testes e2e. Não configure nada só no `main.ts`: os e2e não o veriam (só o `npm run smoke` passa pelo `main.ts` real).
+- **Imagem:** autocontida e somente leitura. Nada é baixado nem gravado na subida (o motor do Prisma é baixado no build). Se mexer no `Dockerfile` ou no `docker-compose.yml`, rode o `npm run smoke`; `src/ci.spec.ts` guarda o endurecimento.
 - Toda variável de ambiente nova entra no `.env.example` **e** na tabela de configuração dos dois READMEs (`src/readme.spec.ts` falha se uma variável do `.env.example` faltar em algum deles).
 
 ## Regras de teste

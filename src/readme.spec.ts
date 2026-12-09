@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { validateAccessKey } from './domain/access-key.js';
 import { scenarioFor, type Scenario } from './simulated-provider/scenarios.js';
@@ -164,5 +164,56 @@ describe('AGENTS.md e CLAUDE.md', () => {
         true,
       );
     }
+  });
+});
+
+describe('contrato de erros documentado', () => {
+  const sourceText = (dir: string): string =>
+    readdirSync(dir)
+      .map((name) => {
+        const path = resolve(dir, name);
+        if (statSync(path).isDirectory())
+          return name === 'generated' ? '' : sourceText(path);
+        return name.endsWith('.ts') && !name.endsWith('.spec.ts')
+          ? readFileSync(path, 'utf8')
+          : '';
+      })
+      .join('\n');
+  const source = sourceText(resolve(ROOT, 'src'));
+
+  it.each(languages)(
+    '[%s] todo `code` de erro citado na seção da API existe no código',
+    (lang) => {
+      const text = docs[lang];
+      const start = text.indexOf(lang === 'pt' ? '## API HTTP' : '## HTTP API');
+      const end = text.indexOf('\n## ', start + 5);
+      const codes = [
+        ...text.slice(start, end).matchAll(/`([a-z]+(?:_[a-z]+)+)`/g),
+      ].map((m) => m[1]);
+
+      expect(codes.length).toBeGreaterThanOrEqual(10);
+      for (const code of new Set(codes)) {
+        expect(source, `code "${code}" (README ${lang})`).toContain(
+          `'${code}'`,
+        );
+      }
+    },
+  );
+
+  it('os dois READMEs documentam os mesmos códigos de erro', () => {
+    const codes = (lang: 'pt' | 'en'): string[] => {
+      const text = docs[lang];
+      const start = text.indexOf(lang === 'pt' ? '## API HTTP' : '## HTTP API');
+      const end = text.indexOf('\n## ', start + 5);
+      return [
+        ...new Set(
+          [...text.slice(start, end).matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map(
+            (m) => m[1],
+          ),
+        ),
+      ].sort();
+    };
+
+    expect(codes('en')).toEqual(codes('pt'));
   });
 });

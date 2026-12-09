@@ -25,6 +25,7 @@ A service that receives the **access key** of a Brazilian invoice (*nota fiscal*
 - [The challenge rules and where they are enforced](#the-challenge-rules-and-where-they-are-enforced)
 - [Simulated provider](#simulated-provider)
 - [Architecture](#architecture)
+- [Security](#security)
 - [Decisions and trade-offs](#decisions-and-trade-offs)
 - [Tests](#tests)
 - [What was left out and why](#what-was-left-out-and-why)
@@ -257,7 +258,7 @@ A **malformed message** (no UUID `messageId`, no `data.accessKey`, unexpected `t
 | `GET /invoices/:id` | `200` invoice · `404` not found · `400` id is not a UUID |
 | `GET /health` | `200` with the database up · `503` with the database down |
 
-Key errors (`400`), shaped as `{ "code": …, "message": … }`:
+**Every API error** has the same shape, `{ "code": …, "message": … }`, and nothing else. Key errors (`400`):
 
 | `code` | When |
 |---|---|
@@ -266,7 +267,19 @@ Key errors (`400`), shaped as `{ "code": …, "message": … }`:
 | `access_key_not_numeric` | contains something other than digits |
 | `access_key_invalid_check_digit` | the modulo-11 check digit does not match |
 
-`code` is stable and in English; `message` is human-readable text, in Portuguese.
+Other errors, same shape:
+
+| `code` | Status | When |
+|---|---|---|
+| `invoice_not_found` | `404` | no invoice with that id |
+| `invalid_invoice_id` | `400` | the id is not a UUID |
+| `bad_request` | `400` | a request the framework rejects before our code (for example, malformed JSON) |
+| `not_found` | `404` | unknown route or method |
+| `payload_too_large` | `413` | body above 10 KB |
+| `internal_error` | `500` | unexpected error; **never** carries detail, which goes only to the log |
+| `database_unavailable` | `503` | `/health` cannot reach the database |
+
+`code` is stable and in English; `message` is human-readable text, in Portuguese. Parser and framework text is never passed on to the client.
 
 ---
 
@@ -331,6 +344,35 @@ src/
 - **Why a monolith and not microservices:** the *outbox* only works if the invoice and the message go into the **same transaction of the same database**; splitting the API and the consumer into services with their own databases would break the R7 guarantee. It is a single business context, one team, one database. The real distributed boundary is the **provider**, which only speaks through messages. To scale, the same code runs in two roles by turning `WORKERS_ENABLED` on or off.
 - **Why lean hexagonal:** the use case reads like the challenge (lock the invoice, record in the inbox, let the invoice decide, save), with the SQL in adapters behind clearly named methods (`insertIfAbsent`, `lockByAccessKey`, `register`). Ports only where there is a concrete reason: queue, unit of work and repositories. CQRS, full DDD, a generic repository and microservices were left out: they would be over-engineering for two use cases and two workers.
 - **Conscious concessions:** the `application` layer uses `@nestjs/common` (`@Injectable` and `Logger`); `config/` is cross-cutting; `/health` sits in `infrastructure` because it queries the database.
+
+---
+
+## Security
+
+The API is the service's edge; this section says what was handled, **where each item is proven**, and what was left out on purpose.
+
+| Threat | How it is handled | Where it is proven |
+|---|---|---|
+| **SQL injection** | All raw SQL is parameterized (*tagged template*; no concatenated SQL). The key only reaches the database after validation (44 ASCII digits and check digit). | `security.e2e` (8 hostile inputs; the four tables stay intact) |
+| **Invalid input** | The key is not "fixed" (extra spaces are rejected); `GET` requires a UUID; wrong types (array, NoSQL-style object, `null`, bare text) and `text/plain` give `400`. | `security.e2e`, `invoices.e2e`, `access-key.spec` |
+| **Mass assignment and prototype pollution** | The body only supplies `accessKey`: `status`, `id`, dates and provider data sent by the client are ignored; `__proto__` in the JSON does not affect the process. | `security.e2e` |
+| **Resource consumption by large bodies** | Explicit **10 KB** limit (the legitimate payload is ~60 bytes); above it, `413`. | `security.e2e`, `smoke` |
+| **Information leakage in errors** | A single contract, `{ code, message }`. Parser and framework text is **never** passed on, and an unexpected error (database, bug) becomes `500 internal_error` with no detail at all; the detail and the *stack* go **only to the log**. | `http-error.filter.spec`, `security.e2e` |
+| **Fingerprinting and caching** | `helmet` (no `X-Powered-By`, `nosniff`, HSTS…) and `Cache-Control: no-store` on every response: the invoice data is private. | `security.e2e`, `smoke` |
+| **Infrastructure failure** | Database down: `503` on `/health`, a generic `500` elsewhere; when it returns, the API recovers on its own and the workers resume. Whoever handles an error never creates another: `describeError` does not throw on `undefined`, a circular object or a `BigInt` (a real bug, found by a test). | `outbox-relay.e2e`, `invoice-atomicity.e2e`, `describe-error.spec`, `periodic-task.spec` |
+| **Container** | Non-root user; **read-only** filesystem (only `/tmp` is writable); `cap_drop: ALL`; `no-new-privileges`; automatic restart; database only on `127.0.0.1`. The image is **self-contained**: the Prisma engine is downloaded at *build* time, and nothing is downloaded or written on startup (the container starts without internet). | `ci.spec` (guards the compose file and the Dockerfile), `smoke` in CI |
+| **Dependencies** | `npm audit` documented: one high advisory in production (a ReDoS in the `effect` library, only in the Prisma CLI), verified as unreachable by requests; see [What was left out and why](#what-was-left-out-and-why). | — |
+| **Secrets and CI** | No secret in the repository (content and history); local-development credentials only; CI has **read-only** permissions. | `ci.spec` |
+
+Two details of how this is guaranteed, because both would otherwise fail silently: the HTTP configuration (`helmet`, limit, filter) lives in `src/configure-app.ts`, **used by `main.ts` and by the e2e tests**, so what is tested is what runs; and the smoke test (`npm run smoke`) checks the headers and the error contract through the real `main.ts`, since a `main.ts` that forgot to call `configureApp` would leave the e2e tests green and the application unprotected.
+
+**What the API does not do (and why)**
+- **Authentication and authorization.** The challenge does not ask for them. The consequence must be stated: since the access key is **not a secret** (it is printed on the invoice), any client that knows one can today register it and read the result (CNPJ and amount). In production the API would sit behind a gateway with authentication and per-client scope.
+- **Rate limiting.** Creation is unlimited and, without retention, the tables only grow. It is the gateway's job, together with authentication.
+- **TLS.** The API speaks plain HTTP; TLS termination belongs to the gateway or the ingress.
+- **Trust in the queue.** Whoever has write access to the table forges provider messages. With a real broker it would be broker authentication, mTLS and message signing.
+- **`503` for a transient database failure.** Today it becomes a generic `500`; `503` with `Retry-After` would be more correct.
+- **CI supply chain.** The *actions* are pinned by version tag, not by commit SHA.
 
 ---
 

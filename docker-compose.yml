@@ -2,6 +2,7 @@
 services:
   db:
     image: postgres:17-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-nota}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nota}
@@ -18,6 +19,17 @@ services:
 
   api:
     build: .
+    # Reinicia sozinha se o processo cair.
+    restart: unless-stopped
+    # Endurecimento: sistema de arquivos somente leitura (só /tmp é gravável), sem
+    # nenhuma capability do Linux e sem poder ganhar privilégios.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       db:
         condition: service_healthy

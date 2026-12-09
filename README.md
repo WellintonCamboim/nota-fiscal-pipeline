@@ -23,6 +23,7 @@ Serviço que recebe a **chave de acesso** de uma nota fiscal (44 dígitos), grav
 - [As regras do enunciado e onde são garantidas](#as-regras-do-enunciado-e-onde-são-garantidas)
 - [Provedor simulado](#provedor-simulado)
 - [Arquitetura](#arquitetura)
+- [Segurança](#segurança)
 - [Decisões e trade-offs](#decisões-e-trade-offs)
 - [Testes](#testes)
 - [O que ficou de fora e por quê](#o-que-ficou-de-fora-e-por-quê)
@@ -255,7 +256,7 @@ Traz a **mesma chave**, o CNPJ, o valor, a data e se a nota está cancelada.
 | `GET /invoices/:id` | `200` nota · `404` não encontrada · `400` id que não é UUID |
 | `GET /health` | `200` com o banco ativo · `503` com o banco fora |
 
-Erros de chave (`400`), no formato `{ "code": …, "message": … }`:
+**Todo erro da API** tem o mesmo formato, `{ "code": …, "message": … }`, e nada além disso. Erros de chave (`400`):
 
 | `code` | Quando |
 |---|---|
@@ -264,7 +265,19 @@ Erros de chave (`400`), no formato `{ "code": …, "message": … }`:
 | `access_key_not_numeric` | tem algo além de dígitos |
 | `access_key_invalid_check_digit` | o dígito verificador (módulo 11) não confere |
 
-`code` é estável e em inglês; `message` é texto para humanos, em português.
+Outros erros, no mesmo formato:
+
+| `code` | Status | Quando |
+|---|---|---|
+| `invoice_not_found` | `404` | não existe nota com esse id |
+| `invalid_invoice_id` | `400` | o id não é um UUID |
+| `bad_request` | `400` | requisição que o framework recusa antes do nosso código (por exemplo, JSON malformado) |
+| `not_found` | `404` | rota ou método inexistente |
+| `payload_too_large` | `413` | corpo acima de 10 KB |
+| `internal_error` | `500` | erro inesperado; **nunca** traz detalhe, que vai só para o log |
+| `database_unavailable` | `503` | o `/health` não alcança o banco |
+
+`code` é estável e em inglês; `message` é texto para humanos, em português. O texto de parsers e do framework nunca é repassado ao cliente.
 
 ---
 
@@ -329,6 +342,35 @@ src/
 - **Por que monolito e não microsserviços:** o *outbox* só funciona se a nota e a mensagem entram na **mesma transação do mesmo banco**; dividir a API e o consumidor em serviços com bancos próprios quebraria a garantia de R7. É um único contexto de negócio, uma equipe, um banco. A fronteira distribuída real é o **provedor**, que só fala por mensagens. Para escalar, o mesmo código roda em dois papéis ligando ou desligando `WORKERS_ENABLED`.
 - **Por que hexagonal enxuto:** o caso de uso lê como o enunciado (travar a nota, registrar na inbox, deixar a nota decidir, gravar), com o SQL nos adapters em métodos de nome claro (`insertIfAbsent`, `lockByAccessKey`, `register`). Portas só onde há razão concreta: fila, unidade de trabalho e repositórios. Ficaram de fora CQRS, DDD completo, repositório genérico e microsserviços: seriam superengenharia para dois casos de uso e dois workers.
 - **Concessões conscientes:** a camada `application` usa `@nestjs/common` (`@Injectable` e `Logger`); `config/` é transversal; o `/health` fica em `infrastructure` por consultar o banco.
+
+---
+
+## Segurança
+
+A API é a borda do serviço; esta seção diz o que foi tratado, **onde cada item é provado** e o que ficou de fora de propósito.
+
+| Ameaça | Como é tratada | Onde é provado |
+|---|---|---|
+| **Injeção de SQL** | Todo SQL bruto é parametrizado (*tagged template*; não há SQL concatenado). A chave só chega ao banco depois de validada (44 dígitos ASCII e dígito verificador). | `security.e2e` (8 entradas hostis; as quatro tabelas continuam intactas) |
+| **Entrada inválida** | A chave não é "consertada" (espaços sobrando são recusados); `GET` exige UUID; tipos errados (array, objeto estilo NoSQL, `null`, texto solto) e `text/plain` dão `400`. | `security.e2e`, `invoices.e2e`, `access-key.spec` |
+| **Atribuição em massa e poluição de protótipo** | O corpo só fornece `accessKey`: `status`, `id`, datas e dados do provedor enviados pelo cliente são ignorados; `__proto__` no JSON não afeta o processo. | `security.e2e` |
+| **Consumo de recursos por corpo grande** | Limite explícito de **10 KB** (o payload legítimo tem ~60 bytes); acima disso, `413`. | `security.e2e`, `smoke` |
+| **Vazamento de informação em erros** | Contrato único `{ code, message }`. O texto de parsers e do framework **nunca** é repassado, e um erro inesperado (banco, bug) vira `500 internal_error` sem nenhum detalhe; o detalhe e a *stack* vão **só para o log**. | `http-error.filter.spec`, `security.e2e` |
+| **Fingerprinting e cache** | `helmet` (sem `X-Powered-By`, `nosniff`, HSTS…) e `Cache-Control: no-store` em toda resposta: os dados da nota são privados. | `security.e2e`, `smoke` |
+| **Falha de infraestrutura** | Banco fora: `503` no `/health`, `500` genérico nas demais rotas; ao voltar, a API se recupera sozinha e os workers retomam. Quem trata um erro nunca cria outro: `describeError` não lança com `undefined`, objeto circular ou `BigInt` (um bug real, achado por teste). | `outbox-relay.e2e`, `invoice-atomicity.e2e`, `describe-error.spec`, `periodic-task.spec` |
+| **Container** | Usuário não-root; sistema de arquivos **somente leitura** (só `/tmp` é gravável); `cap_drop: ALL`; `no-new-privileges`; reinício automático; banco só em `127.0.0.1`. A imagem é **autocontida**: o motor do Prisma é baixado no *build*, e nada é baixado nem gravado na subida (o container sobe sem internet). | `ci.spec` (guarda o compose e o Dockerfile), `smoke` no CI |
+| **Dependências** | `npm audit` documentado: um aviso alto em produção (ReDoS na biblioteca `effect`, só na CLI do Prisma), verificado como inalcançável pelas requisições; ver [O que ficou de fora e por quê](#o-que-ficou-de-fora-e-por-quê). | — |
+| **Segredos e CI** | Nenhum segredo no repositório (conteúdo e histórico); credenciais só de desenvolvimento local; o CI tem permissões **só de leitura**. | `ci.spec` |
+
+Dois detalhes de como isso é garantido, porque os dois já falhariam em silêncio: a configuração HTTP (`helmet`, limite, filtro) fica em `src/configure-app.ts`, **usada pelo `main.ts` e pelos testes e2e**, para que o que é testado seja o que sobe; e o teste de fumaça (`npm run smoke`) confere os cabeçalhos e o contrato de erro pelo `main.ts` real, pois um `main.ts` que esquecesse de chamar `configureApp` deixaria os e2e verdes e a aplicação sem proteção.
+
+**O que a API não faz (e por quê)**
+- **Autenticação e autorização.** O enunciado não as pede. A consequência precisa ser dita: como a chave de acesso **não é segredo** (vem impressa na nota), hoje qualquer cliente que a conheça pode cadastrá-la e ler o resultado (CNPJ e valor). Em produção, a API ficaria atrás de um gateway com autenticação e escopo por cliente.
+- **Limitação de taxa.** A criação é ilimitada, e, sem retenção, as tabelas só crescem. É responsabilidade do gateway, junto com a autenticação.
+- **TLS.** A API fala HTTP puro; a terminação TLS é do gateway ou do *ingress*.
+- **Confiança na fila.** Quem tem acesso de escrita à tabela forja mensagens do provedor. Num broker real, seriam autenticação do broker, mTLS e assinatura das mensagens.
+- **`503` para falha transitória do banco.** Hoje vira `500` genérico; `503` com `Retry-After` seria mais correto.
+- **Supply chain do CI.** As *actions* estão fixadas por tag de versão, não pelo SHA do commit.
 
 ---
 

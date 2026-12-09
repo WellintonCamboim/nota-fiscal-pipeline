@@ -11,15 +11,26 @@ COPY src ./src
 RUN npm run build
 
 FROM node:22-alpine AS runtime
-ENV NODE_ENV=production
+# CHECKPOINT_DISABLE e PRISMA_HIDE_UPDATE_MESSAGE: a CLI do Prisma não consulta a rede
+# por telemetria nem por avisos de versão (o container não precisa de internet para subir).
+ENV NODE_ENV=production \
+    CHECKPOINT_DISABLE=1 \
+    PRISMA_HIDE_UPDATE_MESSAGE=1
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+# --ignore-scripts evita o postinstall do projeto (prisma generate), mas o motor de
+# migrations do Prisma é um binário baixado por um script do @prisma/engines: baixa-o
+# AQUI, no build. Sem isso ele seria baixado na primeira subida do container, pela
+# internet, e a imagem não rodaria com o sistema de arquivos somente leitura.
+RUN npm ci --omit=dev --ignore-scripts \
+ && npm rebuild @prisma/engines \
+ && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY prisma ./prisma
 COPY prisma.config.ts ./
 RUN chown -R node:node /app
 USER node
 EXPOSE 3000
-# Aplica as migrations e sobe a API
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/main.js"]
+# Aplica as migrations e sobe a API. Usa o binário local do Prisma (sem npx, que
+# grava cache em disco e consulta a rede).
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node dist/main.js"]
