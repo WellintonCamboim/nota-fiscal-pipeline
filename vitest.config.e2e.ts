@@ -12,5 +12,7 @@ export default defineConfig({
     fileParallelism: false,
     testTimeout: 30_000,
     hookTimeout: 120_000,
+    // Workers desligados: os testes chamam processBatch() e controlam o tempo.
+    env: { WORKERS_ENABLED: 'false' },
   },
 });
