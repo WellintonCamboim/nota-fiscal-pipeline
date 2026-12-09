@@ -1,0 +1,9 @@
+// Modelos entram na F3. Na F1 só o gerador e a conexão.
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
