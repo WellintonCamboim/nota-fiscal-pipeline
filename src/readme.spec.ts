@@ -1,0 +1,128 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { validateAccessKey } from './domain/access-key.js';
+import { scenarioFor, type Scenario } from './simulated-provider/scenarios.js';
+
+/**
+ * A documentação é parte do produto: os dois READMEs (português e inglês) têm de
+ * contar a mesma história, os links precisam funcionar e os exemplos precisam
+ * ser verdadeiros. Estes testes impedem a divergência silenciosa.
+ */
+const ROOT = resolve(import.meta.dirname, '..');
+const read = (file: string): string =>
+  readFileSync(resolve(ROOT, file), 'utf8');
+
+const docs = { pt: read('README.md'), en: read('README.en.md') } as const;
+const languages = Object.keys(docs) as (keyof typeof docs)[];
+
+const headings = (text: string, level: number): string[] =>
+  [...text.matchAll(new RegExp(`^${'#'.repeat(level)} (.+)$`, 'gm'))].map(
+    (m) => m[1],
+  );
+
+/** Como o GitHub gera o âncora de um título. */
+const slug = (title: string): string =>
+  title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .trim()
+    .replace(/\s/g, '-');
+
+const fences = (text: string): string[] =>
+  [...text.matchAll(/^```(\w*)$/gm)]
+    // abertura e fechamento se alternam: fica só a linguagem de cada abertura
+    .filter((_, index) => index % 2 === 0)
+    .map((m) => m[1]);
+
+const keys = (text: string): string[] => [
+  ...new Set(text.match(/(?<!\d)\d{44}(?!\d)/g) ?? []),
+];
+
+describe('READMEs bilíngues', () => {
+  it('cada um aponta para o outro no topo', () => {
+    expect(docs.pt.split('\n').slice(0, 5).join('\n')).toContain(
+      '(README.en.md)',
+    );
+    expect(docs.en.split('\n').slice(0, 5).join('\n')).toContain('(README.md)');
+  });
+
+  it('têm as mesmas seções, na mesma ordem (mesma quantidade de títulos)', () => {
+    expect(headings(docs.en, 2)).toHaveLength(headings(docs.pt, 2).length);
+    expect(headings(docs.en, 3)).toHaveLength(headings(docs.pt, 3).length);
+  });
+
+  it('têm os mesmos blocos de código, na mesma ordem (bash, json, mermaid…)', () => {
+    expect(fences(docs.en)).toEqual(fences(docs.pt));
+  });
+
+  it('usam as mesmas chaves de exemplo', () => {
+    expect(keys(docs.en).sort()).toEqual(keys(docs.pt).sort());
+  });
+
+  it.each(languages)(
+    '[%s] todo link interno (#âncora) leva a um título existente',
+    (lang) => {
+      const anchors = new Set(
+        [...headings(docs[lang], 2), ...headings(docs[lang], 3)].map(slug),
+      );
+      const links = [...docs[lang].matchAll(/\]\(#([^)]+)\)/g)].map(
+        (m) => m[1],
+      );
+
+      expect(links.length).toBeGreaterThan(5);
+      for (const link of links)
+        expect(anchors, `âncora #${link}`).toContain(link);
+    },
+  );
+
+  it.each(languages)(
+    '[%s] todo título do sumário aparece como seção',
+    (lang) => {
+      const toc = [...docs[lang].matchAll(/^- \[(.+)\]\(#/gm)].map((m) => m[1]);
+      const titles = headings(docs[lang], 2);
+
+      expect(toc.length).toBeGreaterThan(5);
+      for (const entry of toc) expect(titles).toContain(entry);
+    },
+  );
+});
+
+describe('exemplos dos READMEs são verdadeiros', () => {
+  const exampleKeys = keys(docs.pt);
+
+  it('toda chave de 44 dígitos citada tem formato e dígito verificador válidos', () => {
+    expect(exampleKeys.length).toBeGreaterThanOrEqual(5);
+    for (const key of exampleKeys) {
+      expect(validateAccessKey(key), key).toMatchObject({ valid: true });
+    }
+  });
+
+  it('as chaves citadas cobrem os cinco cenários do provedor simulado', () => {
+    const scenarios = new Set<Scenario>(exampleKeys.map(scenarioFor));
+
+    expect([...scenarios].sort()).toEqual(
+      [
+        'approved',
+        'approved_twice',
+        'cancelled',
+        'incomplete',
+        'silent',
+      ].sort(),
+    );
+  });
+
+  it('toda variável do .env.example está documentada nos dois READMEs', () => {
+    const variables = [
+      ...read('.env.example').matchAll(/^([A-Z][A-Z0-9_]+)=/gm),
+    ].map((m) => m[1]);
+
+    expect(variables.length).toBeGreaterThan(5);
+    for (const lang of languages) {
+      for (const variable of variables) {
+        expect(docs[lang], `${variable} em README (${lang})`).toContain(
+          variable,
+        );
+      }
+    }
+  });
+});
