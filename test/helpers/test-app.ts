@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { AppModule } from '../../src/app.module.js';
 import { ApplyEnrichmentResult } from '../../src/application/use-cases/apply-enrichment-result.js';
 import { ResultConsumer } from '../../src/interfaces/workers/result-consumer.js';
+import { SimulatedProvider } from '../../src/simulated-provider/simulated-provider.js';
 import { MessageQueue } from '../../src/application/ports/message-queue.js';
 import { OutboxRelay } from '../../src/interfaces/workers/outbox-relay.js';
 import { PrismaService } from '../../src/infrastructure/persistence/prisma.service.js';
@@ -14,6 +15,7 @@ export interface TestApp {
   queue: MessageQueue;
   relay: OutboxRelay;
   consumer: ResultConsumer;
+  provider: SimulatedProvider;
   processResult: ApplyEnrichmentResult;
 }
 
@@ -40,6 +42,7 @@ export async function createTestApp(): Promise<TestApp> {
     queue: app.get(MessageQueue),
     relay: app.get(OutboxRelay),
     consumer: app.get(ResultConsumer),
+    provider: app.get(SimulatedProvider),
     processResult: app.get(ApplyEnrichmentResult),
   };
 }

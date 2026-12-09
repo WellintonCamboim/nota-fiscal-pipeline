@@ -10,6 +10,11 @@ const int = (name: string, fallback: number): number => {
 export class AppConfig {
   /** Liga os workers periódicos. Os testes desligam e chamam processBatch() à mão. */
   readonly workersEnabled = process.env.WORKERS_ENABLED !== 'false';
+  /**
+   * Liga o provedor simulado (um processo que faria o papel do provedor externo).
+   * Desligado por padrão: em produção quem responde é o provedor de verdade.
+   */
+  readonly simulatedProviderEnabled = process.env.SIMULATED_PROVIDER === 'true';
   readonly workerIntervalMs = int('WORKER_INTERVAL_MS', 1000);
   /** Tempo que uma mensagem fica travada para quem a pegou, antes de ser reentregue. */
   readonly queueVisibilityTimeoutMs = int(

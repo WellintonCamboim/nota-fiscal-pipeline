@@ -11,6 +11,8 @@ import { dirname, join, relative, resolve } from 'node:path';
  *   camadas de fora. Usa só @nestjs/common (injeção e Logger) e a configuração.
  * - infrastructure: implementa as portas. Não conhece as interfaces.
  * - interfaces: HTTP e workers. Chamam casos de uso; não tocam no banco.
+ * - simulated-provider: faz o papel do provedor externo, só pela fila. Ninguém
+ *   depende dele (a regra vale porque nenhuma outra camada o permite).
  */
 const SRC = resolve(import.meta.dirname);
 
@@ -19,6 +21,7 @@ const LAYERS = [
   'application',
   'infrastructure',
   'interfaces',
+  'simulated-provider',
 ] as const;
 type Layer = (typeof LAYERS)[number];
 
@@ -28,6 +31,8 @@ const ALLOWED_LAYERS: Record<Layer, readonly string[]> = {
   application: ['domain', 'config'],
   infrastructure: ['domain', 'application', 'config', 'generated'],
   interfaces: ['domain', 'application', 'config'],
+  // Simula um sistema externo: fala com o resto só pelas portas e pelos contratos.
+  'simulated-provider': ['application', 'config', 'interfaces'],
 };
 
 /** Pacotes externos que cada camada pode importar (prefixos). */
@@ -36,6 +41,7 @@ const ALLOWED_PACKAGES: Record<Layer, readonly string[]> = {
   application: ['@nestjs/common', 'node:'],
   infrastructure: ['@nestjs/', '@prisma/', 'pg', 'node:'],
   interfaces: ['@nestjs/', 'express', 'node:'],
+  'simulated-provider': ['@nestjs/', 'node:'],
 };
 
 function sourceFiles(dir: string): string[] {

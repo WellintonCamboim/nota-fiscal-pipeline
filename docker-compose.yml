@@ -23,6 +23,8 @@ services:
         condition: service_healthy
     environment:
       PORT: 3000
+      # Faz o papel do provedor externo (ver README). Desligado fora do compose.
+      SIMULATED_PROVIDER: ${SIMULATED_PROVIDER:-true}
       DATABASE_URL: postgresql://${POSTGRES_USER:-nota}:${POSTGRES_PASSWORD:-nota}@db:5432/${POSTGRES_DB:-nota_fiscal}?schema=public
     ports:
       - "${API_HOST_PORT:-3000}:3000"

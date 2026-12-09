@@ -17,8 +17,13 @@ export abstract class PeriodicWorker
 
   protected abstract run(): Promise<unknown>;
 
+  /** Por padrão, todo worker segue o interruptor geral. Pode ser restringido. */
+  protected isEnabled(): boolean {
+    return this.config.workersEnabled;
+  }
+
   onApplicationBootstrap(): void {
-    if (!this.config.workersEnabled) return;
+    if (!this.isEnabled()) return;
     this.task = new PeriodicTask(
       this.workerName,
       this.config.workerIntervalMs,
