@@ -2,7 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { generateAccessKey } from './helpers/access-key.js';
 import { createTestApp, resetDatabase } from './helpers/test-app.js';
-import type { PrismaService } from '../src/prisma/prisma.service.js';
+import type { PrismaService } from '../src/infrastructure/persistence/prisma.service.js';
 
 describe('POST /invoices e GET /invoices/:id', () => {
   let app: INestApplication;

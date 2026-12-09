@@ -1,6 +1,6 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { HealthController } from './health.controller.js';
-import type { PrismaService } from '../prisma/prisma.service.js';
+import type { PrismaService } from '../persistence/prisma.service.js';
 
 function controllerWith(queryRaw: () => Promise<unknown>): HealthController {
   return new HealthController({

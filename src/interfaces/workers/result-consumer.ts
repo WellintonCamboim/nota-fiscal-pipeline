@@ -1,12 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { AppConfig } from '../config/app-config.js';
-import { MessageQueue } from '../messaging/message-queue.js';
-import { Topics } from '../messaging/topics.js';
-import { PeriodicWorker } from '../workers/periodic-worker.js';
+import { describeError } from '../../application/describe-error.js';
+import { Topics } from '../../application/messages/topics.js';
+import { MessageQueue } from '../../application/ports/message-queue.js';
 import {
-  ProcessOutcome,
-  ProcessResultService,
-} from './process-result.service.js';
+  ApplyEnrichmentResult,
+  type ProcessOutcome,
+} from '../../application/use-cases/apply-enrichment-result.js';
+import { AppConfig } from '../../config/app-config.js';
+import { PeriodicWorker } from './periodic-worker.js';
 
 export type ConsumerSummary = Partial<
   Record<ProcessOutcome['outcome'], number>
@@ -16,7 +17,7 @@ export type ConsumerSummary = Partial<
 };
 
 /**
- * Consome as mensagens de volta do provedor. ack só depois de o serviço
+ * Consome as mensagens de volta do provedor. ack só depois de o caso de uso
  * confirmar a transação; erro inesperado vira nack (a fila reentrega com espera);
  * mensagem malformada vai direto para a fila morta, pois nunca será válida.
  */
@@ -27,7 +28,7 @@ export class ResultConsumer extends PeriodicWorker {
 
   constructor(
     private readonly queue: MessageQueue,
-    private readonly service: ProcessResultService,
+    private readonly applyResult: ApplyEnrichmentResult,
     config: AppConfig,
   ) {
     super(config);
@@ -44,7 +45,7 @@ export class ResultConsumer extends PeriodicWorker {
 
     for (const message of messages) {
       try {
-        const result = await this.service.process(message.payload);
+        const result = await this.applyResult.execute(message.payload);
         if (result.outcome === 'malformed') {
           await this.queue.deadLetter(message.id, result.reason);
         } else {
@@ -57,9 +58,9 @@ export class ResultConsumer extends PeriodicWorker {
           event: 'invoice.result.processing_failed',
           queueMessageId: message.id,
           attempts: message.attempts,
-          error: String(error),
+          error: describeError(error),
         });
-        await this.queue.nack(message.id, String(error).slice(0, 500));
+        await this.queue.nack(message.id, describeError(error));
       }
     }
     return summary;

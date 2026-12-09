@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { EnrichmentCompleted } from '../../src/messaging/contracts.js';
-import { Topics } from '../../src/messaging/topics.js';
+import type { EnrichmentCompleted } from '../../src/application/messages/contracts.js';
+import { Topics } from '../../src/application/messages/topics.js';
 
 type Data = EnrichmentCompleted['data'];
 

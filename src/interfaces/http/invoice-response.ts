@@ -1,4 +1,4 @@
-import type { Invoice } from '../generated/prisma/client.js';
+import type { Invoice } from '../../domain/invoice.js';
 
 export interface InvoiceResponse {
   id: string;
@@ -21,7 +21,7 @@ export function toInvoiceResponse(invoice: Invoice): InvoiceResponse {
     accessKey: invoice.accessKey,
     status: invoice.status,
     cnpj: invoice.cnpj,
-    amount: invoice.amount ? invoice.amount.toFixed(2) : null,
+    amount: invoice.amount,
     issueDate: invoice.issueDate?.toISOString() ?? null,
     cancelled: invoice.cancelled,
     rejectionReason: invoice.rejectionReason,

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import type { ProcessResultService } from '../src/enrichment/process-result.service.js';
-import type { ResultConsumer } from '../src/enrichment/result-consumer.js';
-import type { MessageQueue } from '../src/messaging/message-queue.js';
-import { Topics } from '../src/messaging/topics.js';
-import type { OutboxRelay } from '../src/outbox/outbox-relay.js';
-import type { PrismaService } from '../src/prisma/prisma.service.js';
+import type { ApplyEnrichmentResult } from '../src/application/use-cases/apply-enrichment-result.js';
+import type { ResultConsumer } from '../src/interfaces/workers/result-consumer.js';
+import type { MessageQueue } from '../src/application/ports/message-queue.js';
+import { Topics } from '../src/application/messages/topics.js';
+import type { OutboxRelay } from '../src/interfaces/workers/outbox-relay.js';
+import type { PrismaService } from '../src/infrastructure/persistence/prisma.service.js';
 import { generateAccessKey } from './helpers/access-key.js';
 import {
   completedMessage,
@@ -26,7 +26,7 @@ describe('Consumo da mensagem de volta (T2, T3, T5, R4, D3)', () => {
   let queue: MessageQueue;
   let relay: OutboxRelay;
   let consumer: ResultConsumer;
-  let processResult: ProcessResultService;
+  let processResult: ApplyEnrichmentResult;
 
   beforeAll(async () => {
     ({ app, prisma, queue, relay, consumer, processResult } =
@@ -273,7 +273,7 @@ describe('Consumo da mensagem de volta (T2, T3, T5, R4, D3)', () => {
 
       // Consumidor processa e commita, mas cai antes do ack.
       const [first] = await queue.claim(Topics.ENRICHMENT_COMPLETED, 1);
-      expect((await processResult.process(first.payload)).outcome).toBe(
+      expect((await processResult.execute(first.payload)).outcome).toBe(
         'approved',
       );
       const afterFirst = await getInvoice(invoice.id);
@@ -293,9 +293,9 @@ describe('Consumo da mensagem de volta (T2, T3, T5, R4, D3)', () => {
       const message = completedMessage(invoice.accessKey);
 
       const outcomes = await Promise.all([
-        processResult.process(message),
-        processResult.process(message),
-        processResult.process(message),
+        processResult.execute(message),
+        processResult.execute(message),
+        processResult.execute(message),
       ]);
 
       const names = outcomes.map((o) => o.outcome).sort();
@@ -342,8 +342,8 @@ describe('Consumo da mensagem de volta (T2, T3, T5, R4, D3)', () => {
       const invoice = await createInvoice(42);
 
       const outcomes = await Promise.all([
-        processResult.process(completedMessage(invoice.accessKey)),
-        processResult.process(
+        processResult.execute(completedMessage(invoice.accessKey)),
+        processResult.execute(
           completedMessage(invoice.accessKey, { cancelled: true }),
         ),
       ]);
@@ -395,7 +395,7 @@ describe('Consumo da mensagem de volta (T2, T3, T5, R4, D3)', () => {
       });
       await holding;
 
-      const pending = processResult.process(
+      const pending = processResult.execute(
         completedMessage(invoice.accessKey, { cancelled: true }),
       );
       await waitForLockWait();
@@ -470,7 +470,7 @@ describe('Consumo da mensagem de volta (T2, T3, T5, R4, D3)', () => {
     it('devolve a mensagem à fila com espera e processa na próxima tentativa', async () => {
       const invoice = await createInvoice(60);
       await providerReplies(completedMessage(invoice.accessKey));
-      vi.spyOn(processResult, 'process').mockRejectedValueOnce(
+      vi.spyOn(processResult, 'execute').mockRejectedValueOnce(
         new Error('banco indisponível'),
       );
 
@@ -501,7 +501,7 @@ describe('Consumo da mensagem de volta (T2, T3, T5, R4, D3)', () => {
         CREATE TRIGGER fail_invoice_update BEFORE UPDATE ON invoices
         FOR EACH ROW EXECUTE FUNCTION fail_invoice_update()`);
       try {
-        await expect(processResult.process(message)).rejects.toThrow();
+        await expect(processResult.execute(message)).rejects.toThrow();
         expect(await prisma.processedMessage.count()).toBe(0);
         expect((await getInvoice(invoice.id)).status).toBe('ANALISE');
       } finally {
@@ -512,7 +512,7 @@ describe('Consumo da mensagem de volta (T2, T3, T5, R4, D3)', () => {
       }
 
       // Sem a inbox gravada, a reentrega consegue aplicar.
-      expect((await processResult.process(message)).outcome).toBe('approved');
+      expect((await processResult.execute(message)).outcome).toBe('approved');
     });
   });
 });

@@ -1,8 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { AppConfig } from '../config/app-config.js';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { backoffMs } from './backoff.js';
-import { ClaimedMessage, MessageQueue, PublishInput } from './message-queue.js';
+import { AppConfig } from '../../config/app-config.js';
+import { PrismaService } from '../persistence/prisma.service.js';
+import { backoffMs } from '../../application/backoff.js';
+import {
+  ClaimedMessage,
+  MessageQueue,
+  PublishInput,
+} from '../../application/ports/message-queue.js';
 
 /**
  * Fila em tabela (queue_messages). Cada claim trava a mensagem por um tempo

@@ -1,11 +1,11 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../../src/app.module.js';
-import { ProcessResultService } from '../../src/enrichment/process-result.service.js';
-import { ResultConsumer } from '../../src/enrichment/result-consumer.js';
-import { MessageQueue } from '../../src/messaging/message-queue.js';
-import { OutboxRelay } from '../../src/outbox/outbox-relay.js';
-import { PrismaService } from '../../src/prisma/prisma.service.js';
+import { ApplyEnrichmentResult } from '../../src/application/use-cases/apply-enrichment-result.js';
+import { ResultConsumer } from '../../src/interfaces/workers/result-consumer.js';
+import { MessageQueue } from '../../src/application/ports/message-queue.js';
+import { OutboxRelay } from '../../src/interfaces/workers/outbox-relay.js';
+import { PrismaService } from '../../src/infrastructure/persistence/prisma.service.js';
 import { createIsolatedDatabase } from './test-database.js';
 
 export interface TestApp {
@@ -14,7 +14,7 @@ export interface TestApp {
   queue: MessageQueue;
   relay: OutboxRelay;
   consumer: ResultConsumer;
-  processResult: ProcessResultService;
+  processResult: ApplyEnrichmentResult;
 }
 
 /**
@@ -40,7 +40,7 @@ export async function createTestApp(): Promise<TestApp> {
     queue: app.get(MessageQueue),
     relay: app.get(OutboxRelay),
     consumer: app.get(ResultConsumer),
-    processResult: app.get(ProcessResultService),
+    processResult: app.get(ApplyEnrichmentResult),
   };
 }
 

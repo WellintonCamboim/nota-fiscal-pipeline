@@ -1,9 +1,9 @@
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { Topics } from '../src/messaging/topics.js';
-import type { MessageQueue } from '../src/messaging/message-queue.js';
-import type { OutboxRelay } from '../src/outbox/outbox-relay.js';
-import type { PrismaService } from '../src/prisma/prisma.service.js';
+import { Topics } from '../src/application/messages/topics.js';
+import type { MessageQueue } from '../src/application/ports/message-queue.js';
+import type { OutboxRelay } from '../src/interfaces/workers/outbox-relay.js';
+import type { PrismaService } from '../src/infrastructure/persistence/prisma.service.js';
 import { generateAccessKey } from './helpers/access-key.js';
 import {
   createTestApp,
@@ -155,6 +155,31 @@ describe('Outbox relay (T1 e R7)', () => {
 
       expect(await relay.processBatch()).toEqual({ published: 1, failed: 0 });
       expect(await prisma.queueMessage.count()).toBe(1);
+    });
+
+    it('pula a mensagem travada por outro relay em vez de esperar por ela (SKIP LOCKED)', async () => {
+      const first = await createInvoice(25);
+      const second = await createInvoice(26);
+
+      await prisma.$transaction(async (tx) => {
+        // Outro relay está com a mensagem da primeira nota em mãos.
+        await tx.$queryRaw`
+          SELECT id FROM outbox WHERE invoice_id = ${first.id}::uuid FOR UPDATE`;
+
+        const outcome = await Promise.race([
+          relay.processBatch(),
+          new Promise<'bloqueou'>((resolve) =>
+            setTimeout(() => resolve('bloqueou'), 3000),
+          ),
+        ]);
+
+        expect(outcome).toEqual({ published: 1, failed: 0 });
+        const queued = await prisma.queueMessage.findMany();
+        expect(queued).toHaveLength(1);
+        expect(queued[0].payload).toMatchObject({
+          data: { invoiceId: second.id },
+        });
+      });
     });
 
     it('dois relays simultâneos publicam cada mensagem uma única vez', async () => {

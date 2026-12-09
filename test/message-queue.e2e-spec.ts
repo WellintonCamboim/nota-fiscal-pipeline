@@ -3,8 +3,8 @@ import type { INestApplication } from '@nestjs/common';
 import type {
   ClaimedMessage,
   MessageQueue,
-} from '../src/messaging/message-queue.js';
-import type { PrismaService } from '../src/prisma/prisma.service.js';
+} from '../src/application/ports/message-queue.js';
+import type { PrismaService } from '../src/infrastructure/persistence/prisma.service.js';
 import {
   createTestApp,
   expireLock,
