@@ -1,14 +1,9 @@
-import {
-  Injectable,
-  Logger,
-  OnApplicationBootstrap,
-  OnApplicationShutdown,
-} from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { AppConfig } from '../config/app-config.js';
 import { backoffMs } from '../messaging/backoff.js';
 import { MessageQueue } from '../messaging/message-queue.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { PeriodicTask } from '../workers/periodic-task.js';
+import { PeriodicWorker } from '../workers/periodic-worker.js';
 
 interface OutboxRow {
   id: string;
@@ -29,28 +24,20 @@ export interface RelayResult {
  * republicar depois de uma falha parcial não duplica nada.
  */
 @Injectable()
-export class OutboxRelay
-  implements OnApplicationBootstrap, OnApplicationShutdown
-{
+export class OutboxRelay extends PeriodicWorker {
+  protected readonly workerName = 'outbox-relay';
   private readonly logger = new Logger(OutboxRelay.name);
-  private readonly task: PeriodicTask;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly queue: MessageQueue,
-    private readonly config: AppConfig,
+    config: AppConfig,
   ) {
-    this.task = new PeriodicTask('outbox-relay', config.workerIntervalMs, () =>
-      this.processBatch(),
-    );
+    super(config);
   }
 
-  onApplicationBootstrap(): void {
-    if (this.config.workersEnabled) this.task.start();
-  }
-
-  async onApplicationShutdown(): Promise<void> {
-    await this.task.stop();
+  protected run(): Promise<RelayResult> {
+    return this.processBatch();
   }
 
   /** Uma rodada. Chamada pelo intervalo em produção e direto nos testes. */

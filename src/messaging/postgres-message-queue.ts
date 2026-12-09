@@ -96,4 +96,11 @@ export class PostgresMessageQueue extends MessageQueue {
         WHERE id = ${id}::uuid`;
     });
   }
+
+  async deadLetter(id: string, error: string): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE queue_messages
+      SET status = 'DEAD', last_error = ${error}, locked_until = NULL
+      WHERE id = ${id}::uuid AND status = 'PROCESSING'`;
+  }
 }

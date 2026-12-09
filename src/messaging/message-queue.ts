@@ -24,4 +24,6 @@ export abstract class MessageQueue {
   abstract claim(topic: string, limit: number): Promise<ClaimedMessage[]>;
   abstract ack(id: string): Promise<void>;
   abstract nack(id: string, error: string): Promise<void>;
+  /** Manda direto para a fila morta, sem novas tentativas (mensagem que nunca será válida). */
+  abstract deadLetter(id: string, error: string): Promise<void>;
 }

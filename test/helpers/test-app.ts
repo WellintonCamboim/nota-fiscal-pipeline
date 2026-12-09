@@ -1,28 +1,46 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../../src/app.module.js';
+import { ProcessResultService } from '../../src/enrichment/process-result.service.js';
+import { ResultConsumer } from '../../src/enrichment/result-consumer.js';
 import { MessageQueue } from '../../src/messaging/message-queue.js';
 import { OutboxRelay } from '../../src/outbox/outbox-relay.js';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
+import { createIsolatedDatabase } from './test-database.js';
 
 export interface TestApp {
   app: INestApplication;
   prisma: PrismaService;
   queue: MessageQueue;
   relay: OutboxRelay;
+  consumer: ResultConsumer;
+  processResult: ProcessResultService;
 }
 
+/**
+ * Cria a aplicação sobre um banco exclusivo deste arquivo de teste. O banco é
+ * descartado quando app.close() é chamado.
+ */
 export async function createTestApp(): Promise<TestApp> {
+  const database = await createIsolatedDatabase();
+  process.env.DATABASE_URL = database.url;
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],
   }).compile();
   const app = moduleRef.createNestApplication();
   await app.init();
+  const closeApp = app.close.bind(app);
+  app.close = async () => {
+    await closeApp();
+    await database.drop();
+  };
   return {
     app,
     prisma: app.get(PrismaService),
     queue: app.get(MessageQueue),
     relay: app.get(OutboxRelay),
+    consumer: app.get(ResultConsumer),
+    processResult: app.get(ProcessResultService),
   };
 }
 
