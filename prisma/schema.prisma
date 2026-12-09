@@ -1,4 +1,5 @@
-// Modelos entram na F3. Na F1 só o gerador e a conexão.
+// Esquema do pipeline de notas. Nomes em inglês; tabelas e colunas em snake_case no banco.
+// Só os valores de InvoiceStatus ficam em português, pois o enunciado os define.
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -6,4 +7,100 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+enum InvoiceStatus {
+  ANALISE
+  APROVADA
+  REJEITADA
+
+  @@map("invoice_status")
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+
+  @@map("outbox_status")
+}
+
+enum QueueStatus {
+  PENDING
+  PROCESSING
+  DONE
+  DEAD
+
+  @@map("queue_status")
+}
+
+/// A nota nasce em ANALISE. UNIQUE(access_key) garante uma nota por chave (R5).
+/// CHECKs adicionais (formato da chave e coerência de datas) estão na migration.
+model Invoice {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  accessKey       String        @unique @map("access_key") @db.Char(44)
+  status          InvoiceStatus @default(ANALISE)
+  cnpj            String?       @db.Char(14)
+  amount          Decimal?      @db.Decimal(15, 2)
+  issueDate       DateTime?     @map("issue_date") @db.Timestamptz(6)
+  cancelled       Boolean?
+  rejectionReason String?       @map("rejection_reason")
+  approvedAt      DateTime?     @map("approved_at") @db.Timestamptz(6)
+  rejectedAt      DateTime?     @map("rejected_at") @db.Timestamptz(6)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outbox            Outbox[]
+  processedMessages ProcessedMessage[]
+
+  @@map("invoices")
+}
+
+/// Transactional outbox: gravado na mesma transação da nota (R7).
+model Outbox {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  invoiceId     String       @map("invoice_id") @db.Uuid
+  topic         String
+  payload       Json
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  nextAttemptAt DateTime     @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lastError     String?      @map("last_error")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  publishedAt   DateTime?    @map("published_at") @db.Timestamptz(6)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+
+  @@index([status, nextAttemptAt])
+  @@index([invoiceId])
+  @@map("outbox")
+}
+
+/// Fila simulada (broker em tabela): claim com visibility timeout, ack/nack e DLQ.
+model QueueMessage {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  topic       String
+  payload     Json
+  status      QueueStatus @default(PENDING)
+  attempts    Int         @default(0)
+  availableAt DateTime    @default(now()) @map("available_at") @db.Timestamptz(6)
+  lockedUntil DateTime?   @map("locked_until") @db.Timestamptz(6)
+  lastError   String?     @map("last_error")
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt DateTime?   @map("completed_at") @db.Timestamptz(6)
+
+  @@index([topic, status, availableAt])
+  @@map("queue_messages")
+}
+
+/// Inbox: mensagens de volta já aplicadas, por messageId (R6).
+model ProcessedMessage {
+  messageId   String   @id @map("message_id") @db.Uuid
+  topic       String
+  invoiceId   String   @map("invoice_id") @db.Uuid
+  processedAt DateTime @default(now()) @map("processed_at") @db.Timestamptz(6)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+
+  @@index([invoiceId])
+  @@map("processed_messages")
 }
