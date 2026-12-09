@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { validateAccessKey } from './domain/access-key.js';
 import { scenarioFor, type Scenario } from './simulated-provider/scenarios.js';
@@ -123,6 +123,44 @@ describe('exemplos dos READMEs são verdadeiros', () => {
           variable,
         );
       }
+    }
+  });
+});
+
+describe('AGENTS.md e CLAUDE.md', () => {
+  const agents = read('AGENTS.md');
+  const scripts = (
+    JSON.parse(read('package.json')) as { scripts: Record<string, string> }
+  ).scripts;
+
+  it('o CLAUDE.md importa o AGENTS.md na primeira linha (uma fonte só de regras)', () => {
+    expect(read('CLAUDE.md').split('\n')[0].trim()).toBe('@AGENTS.md');
+  });
+
+  it('os dois READMEs apontam para o AGENTS.md', () => {
+    for (const lang of languages) expect(docs[lang]).toContain('(AGENTS.md)');
+  });
+
+  it('todo `npm run <script>` citado existe no package.json', () => {
+    const cited = [...agents.matchAll(/npm run ([\w:-]+)/g)].map((m) => m[1]);
+
+    expect(cited.length).toBeGreaterThan(4);
+    for (const script of cited)
+      expect(scripts, `npm run ${script}`).toHaveProperty(script);
+    expect(scripts).toHaveProperty('test'); // citado como `npm test`
+  });
+
+  it('todo caminho do repositório citado entre crases existe', () => {
+    const paths = [
+      ...agents.matchAll(/`((?:src|test|prisma)\/[A-Za-z0-9_./-]+)`/g),
+      ...agents.matchAll(/`([A-Za-z0-9_-]+\.(?:md|yml|json)|\.env\.example)`/g),
+    ].map((m) => m[1]);
+
+    expect(paths.length).toBeGreaterThan(8);
+    for (const path of paths) {
+      expect(existsSync(resolve(ROOT, path)), `caminho citado: ${path}`).toBe(
+        true,
+      );
     }
   });
 });

@@ -2,14 +2,17 @@
 
 **Português** · [English](README.en.md)
 
-Serviço que recebe a **chave de acesso** de uma nota fiscal (44 dígitos), grava a nota incompleta e pede o enriquecimento a um **provedor externo** *por mensagens*. Só depois que o resultado volta a nota é aprovada ou rejeitada. Feito em Node.js, NestJS, TypeScript, PostgreSQL e Docker, como solução de um desafio técnico (pipeline de entrada e enriquecimento).
+Serviço que recebe a **chave de acesso** de uma nota fiscal (44 dígitos), grava a nota incompleta e pede o enriquecimento a um **provedor externo** *por mensagens*. Só depois que o resultado volta a nota é aprovada ou rejeitada. Feito com a stack pedida (Node.js, NestJS, TypeScript, PostgreSQL e Docker) e **Prisma** como ORM. É a solução de um desafio técnico: um pipeline de entrada e enriquecimento.
 
-- O request do cliente **nunca chama o provedor**: grava a nota e a mensagem de ida na **mesma transação** (*transactional outbox*).
+- O request do cliente **nunca chama o provedor**: grava a nota e **registra** a mensagem de ida na **mesma transação** (*transactional outbox*); um *relay* a publica na fila logo depois. Por isso uma falha ao publicar não perde a nota nem a aprova.
 - A resposta do provedor pode chegar **mais de uma vez**: o consumo é idempotente (*inbox* + guarda de estado).
-- A fila é simulada numa **tabela do PostgreSQL**, com reentrega, espera exponencial e fila morta, atrás de uma porta que um broker real poderia substituir.
+- A fila é simulada numa **tabela do PostgreSQL**, com reentrega (provada em teste), espera exponencial e fila morta, atrás de uma porta que um broker real poderia substituir.
+
+**Stack:** Node.js 22, NestJS 12, TypeScript, PostgreSQL 17, Docker e Docker Compose (as pedidas) · **Prisma 7** (ORM; SQL explícito onde a semântica do banco importa) · Vitest, Testcontainers e supertest (testes).
 
 ## Sumário
 
+- [Checklist de entrega](#checklist-de-entrega)
 - [Como subir](#como-subir)
 - [Como rodar os testes](#como-rodar-os-testes)
 - [O fluxo da nota](#o-fluxo-da-nota)
@@ -27,6 +30,25 @@ Serviço que recebe a **chave de acesso** de uma nota fiscal (44 dígitos), grav
 
 ---
 
+## Checklist de entrega
+
+O que o desafio pede e onde encontrar:
+
+| O desafio pede | Onde |
+|---|---|
+| README na raiz: como subir e como rodar os testes | [Como subir](#como-subir), [Como rodar os testes](#como-rodar-os-testes) |
+| O fluxo da nota | [O fluxo da nota](#o-fluxo-da-nota) |
+| O contrato das duas mensagens | [O contrato das duas mensagens](#o-contrato-das-duas-mensagens) |
+| O que ficou de fora e por quê | [O que ficou de fora e por quê](#o-que-ficou-de-fora-e-por-quê) |
+| O que a ferramenta gerou e o que foi corrigido | [Uso de IA](#uso-de-ia) |
+| `docker compose` subindo a API e o PostgreSQL | `docker-compose.yml` e [Como subir](#como-subir) |
+| Testes automatizados das regras (criação, aprovação, rejeição, mesma chave, mesma mensagem duas vezes) | [Testes](#testes) e [As regras do enunciado](#as-regras-do-enunciado-e-onde-são-garantidas) |
+| A reentrega existe num teste | [Testes](#testes) (`message-queue.e2e`, `result-consumer.e2e`) |
+| Provedor simulado, sem fornecedor real | [Provedor simulado](#provedor-simulado) |
+| Sem segredo, token nem `.env` com credencial | [Configuração](#configuração): `.env.example` só com valores locais; `.gitignore` bloqueia `.env` |
+
+---
+
 ## Como subir
 
 **Requisitos:** Docker com Docker Compose. Nada mais.
@@ -35,7 +57,7 @@ Serviço que recebe a **chave de acesso** de uma nota fiscal (44 dígitos), grav
 docker compose up --build
 ```
 
-Sobe o PostgreSQL e a API (as migrations são aplicadas na subida) e liga o **provedor simulado**. A API fica em `http://localhost:3000` e o banco em `127.0.0.1:5433` (só acessível da própria máquina).
+Sobe o PostgreSQL e a API (as migrations são aplicadas na subida) e liga o **provedor simulado**. Para subir em segundo plano e só devolver o terminal quando tudo estiver saudável: `docker compose up --build -d --wait`. A API fica em `http://localhost:3000` e o banco em `127.0.0.1:5433` (só acessível da própria máquina).
 
 Se alguma porta estiver ocupada, troque-as:
 
@@ -216,7 +238,7 @@ Traz a **mesma chave**, o CNPJ, o valor, a data e se a nota está cancelada.
 | `issueDate` | ISO-8601 **com fuso** (`Z` ou `±hh:mm`), data real. |
 | `cancelled` | Booleano. **Ausente também rejeita**: nunca se presume "não cancelada". |
 
-**Idempotência.** O `messageId` é a chave de deduplicação do consumidor: a mesma mensagem entregue de novo (o broker é *at-least-once*) não muda a nota outra vez.
+**Idempotência.** O enunciado não define um identificador para a mensagem; o `messageId` é a adição que torna "a mesma mensagem" identificável. Ele é a chave de deduplicação do consumidor: a mesma mensagem entregue de novo (o broker é *at-least-once*) não muda a nota outra vez. Se um provedor reenviasse o mesmo resultado com um `messageId` **novo**, a segunda linha de defesa agiria: a nota já está decidida e o resultado é ignorado.
 
 **Mensagem malformada** (sem `messageId` UUID, sem `data.accessKey`, `type` ou `version` inesperados) é diferente de resultado incompleto: não há como processá-la nem deduplicá-la, então vai direto para a **fila morta** (`DEAD`) com o motivo em `last_error`, sem tocar em nenhuma nota. Já `cnpj`, `amount`, `issueDate` ou `cancelled` ausentes ou inválidos são **resultado incompleto** e rejeitam a nota.
 
@@ -260,6 +282,8 @@ Erros de chave (`400`), no formato `{ "code": …, "message": … }`:
 ## Provedor simulado
 
 O enunciado pede para **simular o provedor publicando a mensagem de volta**, sem integrar fornecedor real. O `SimulatedProvider` faz isso **só pela fila**, como um processo externo faria: consome a mensagem de ida e publica a de volta. O request do cliente nunca o chama.
+
+> **Onde ele roda.** O enunciado diz que o provedor *não faz parte do seu processo*. Aqui o simulador é um *worker* à parte, mas roda **dentro do mesmo container da API** por simplicidade; ele só se comunica pela fila (porta `MessageQueue`) e não é importado por nenhuma outra camada (a regra é verificada por teste). Colocá-lo num container próprio não exigiria mudar o código dos demais componentes.
 
 No `docker compose` ele já vem ligado (`SIMULATED_PROVIDER=true`); fora dele fica desligado. O **cenário** é escolhido pelo **último dígito do código numérico da chave** (o dígito logo antes do dígito verificador), e os dados vêm da própria chave (CNPJ nas posições 7 a 20, ano e mês nas 3 a 6, valor a partir do número da nota). Sem aleatoriedade: a mesma chave dá sempre o mesmo resultado.
 
@@ -320,7 +344,7 @@ src/
 | **Banco como última linha de defesa:** `CHECK`s de formato e de coerência entre estado e campos | Se o código errar, dado incoerente não entra. Automatizado em testes. | Só validação em código |
 | **Testes com PostgreSQL real** (Testcontainers) | R5, R6 e R7 dependem de restrição, transação e lock reais; mock de banco não prova nada disso. | Banco em memória / mocks |
 | **Provedor simulado ligado no compose** | Quem avalia vê o fluxo completo só com `curl`, sem ler os testes. Desligado por padrão: nada de simulação em produção por esquecimento. | Simular só nos testes |
-| **Logs estruturados com eventos nomeados** no lugar de métricas | Observabilidade real está fora de escopo; os nomes (`invoice.approved`, `invoice.result.duplicate`…) já viram contadores sem tocar no domínio. | Prometheus/OTel |
+| **Logs estruturados em JSON (uma linha por evento), com eventos nomeados**, no lugar de métricas | Observabilidade real está fora de escopo; os nomes (`invoice.approved`, `invoice.result.duplicate`…) já viram contadores sem tocar no domínio. `LOG_FORMAT=pretty` dá um formato legível para desenvolvimento. | Prometheus/OTel |
 | **Idioma:** identificadores, banco, API e commits em inglês; só `ANALISE`/`APROVADA`/`REJEITADA` em português; textos para humanos e docs em português | O enunciado define os três status; o resto segue o padrão de código. | Tudo em português ou tudo em inglês |
 
 Glossário enunciado → código: nota = `Invoice`/`invoices`, chave de acesso = `accessKey`/`access_key`, valor = `amount`, data de emissão = `issueDate`, cancelada = `cancelled`, motivo = `rejectionReason`, data de aprovação = `approvedAt`.
@@ -329,7 +353,7 @@ Glossário enunciado → código: nota = `Invoice`/`invoices`, chave de acesso =
 
 ## Testes
 
-Cobrem cada regra e cada teste exigido, sempre contra PostgreSQL real nos e2e.
+Cobrem cada regra e cada teste exigido, sempre contra PostgreSQL real nos e2e. Os e2e ficam em `test/*.e2e-spec.ts` (os nomes abaixo omitem o sufixo `-spec.ts`) e os unitários ao lado do código, em `src/**/*.spec.ts`.
 
 | Exigido pelo enunciado | Onde está provado |
 |---|---|
@@ -343,6 +367,7 @@ Cobrem cada regra e cada teste exigido, sempre contra PostgreSQL real nos e2e.
 | Restrições do banco | `database-constraints.e2e` (UNIQUE, CHECKs, chaves estrangeiras, PK da inbox) |
 | O pipeline rodando sozinho | `scheduled-pipeline.e2e`: workers ligados; o cliente só faz o `POST` |
 
+- **O provedor, nos testes, é simulado publicando a mensagem de volta** na fila: os testes de consumo a publicam diretamente, e os de pipeline usam o `SimulatedProvider`. Nenhum fornecedor real é integrado.
 - **Testes de mutação (manuais).** Para cada proteção importante (o `ON CONFLICT`, o `FOR UPDATE`, o `SKIP LOCKED`, a inbox, a guarda de estado, a transação única, os `CHECK`s, o agendador), a proteção foi **removida de propósito** e o teste precisava falhar. Quando algum não falhava, o teste foi reescrito até falhar. É assim que se sabe que os testes protegem algo, e não só passam.
 - **O tempo é simulado, sem `sleep`:** os testes movem `locked_until` e `available_at` no banco (consumidor que "morre", espera que passa) e chamam `processBatch()` dos workers.
 - **Isolamento:** cada arquivo e2e roda num banco próprio clonado de um modelo já migrado.
@@ -355,15 +380,17 @@ Cobrem cada regra e cada teste exigido, sempre contra PostgreSQL real nos e2e.
 **Por escopo do enunciado:** broker real (RabbitMQ, SQS, Kafka), provedor real, observabilidade real (métricas, tracing) e nuvem. A fila é uma tabela atrás da porta `MessageQueue`; trocá-la é escrever outro adapter.
 
 **Escolhas conscientes:**
-- Autenticação, autorização, *rate limiting* e multi-tenant.
-- Listagem, paginação, OpenAPI/Swagger e versionamento: só `POST /invoices`, `GET /invoices/:id` e `GET /health`.
-- Reprocessar a fila morta: o estado `DEAD` existe e guarda o motivo, mas não há ferramenta para reenfileirar.
-- Retenção e limpeza de `outbox`, `queue_messages` e `processed_messages`.
-- Validar o DV do **CNPJ** e conferir o CNPJ devolvido com o embutido na chave: só se confere que são 14 dígitos.
-- Reabrir uma nota rejeitada por dado incompleto: descartado para manter a máquina de estados simples (um endpoint explícito e auditado seria o caminho).
-- Frontend: o exercício pede só o serviço.
+- **Autenticação, autorização, *rate limiting* e multi-tenant:** o enunciado não pede e nada disso muda o pipeline; em produção ficariam na borda (gateway ou *guard*).
+- **Listagem, paginação, OpenAPI/Swagger e versionamento:** o exercício é o pipeline de entrada, não a superfície da API. Dois endpoints (`POST /invoices` e `GET /invoices/:id`, mais `GET /health`) bastam para criar uma nota e acompanhar o fluxo.
+- **Reprocessar a fila morta:** exige uma ferramenta operacional e uma decisão de produto (quem autoriza reenfileirar?). O estado `DEAD` e o motivo já ficam guardados.
+- **Retenção e limpeza de `outbox`, `queue_messages` e `processed_messages`:** dependem de uma política de dados (por quanto tempo guardar), que o enunciado não define. Sem limpeza, as tabelas só crescem.
+- **Validar o DV do CNPJ e conferir o CNPJ devolvido com o embutido na chave:** não é pedido e criaria uma regra de negócio inventada. Hoje só se confere que são 14 dígitos; seria uma melhoria natural.
+- **Reabrir uma nota rejeitada por dado incompleto:** o enunciado só descreve transições a partir de `ANALISE`. Reabrir exigiria regras novas (ordem de chegada, reversão de decisão já comunicada); um endpoint explícito e auditado seria o caminho.
+- **Frontend:** o exercício pede só o serviço.
 
 **Limitações conhecidas:**
+- As migrations são aplicadas na subida do container da API (`prisma migrate deploy`): simples para o `docker compose`. Em produção seria um passo separado (um *job* de migração), e a CLI do Prisma não precisaria ir na imagem final.
+- **`npm audit`:** reporta um aviso de severidade alta em dependência de **produção** (ReDoS na biblioteca `effect`, usada só pela CLI do Prisma: `prisma` → `@prisma/config` → `effect`). Verificado: nem o código da aplicação nem o cliente gerado a importam, então não está no caminho de nenhuma requisição; a correção que o npm sugere (rebaixar para o Prisma 6) seria uma regressão. Fica como ponto a revisar na próxima versão do Prisma. As demais vulnerabilidades listadas vêm de ferramentas de desenvolvimento.
 - O relay mantém uma transação aberta enquanto publica; com um broker externo lento, o certo seria travar linha a linha. Para uma fila no mesmo banco não pesa.
 - O outbox tenta para sempre (espera de até 60 s): perder a mensagem de uma nota seria pior. Em produção, alertar por `attempts` alto.
 - A concorrência (`SKIP LOCKED`, locks) está provada com conexões concorrentes e testes determinísticos de lock, **não** com várias réplicas reais da aplicação.
@@ -385,6 +412,7 @@ Variáveis de ambiente da aplicação (todas opcionais; veja `.env.example`):
 | `QUEUE_VISIBILITY_TIMEOUT_MS` | `30000` | prazo antes de uma mensagem não confirmada ser reentregue |
 | `QUEUE_MAX_ATTEMPTS` | `5` | entregas antes de ir para a fila morta |
 | `BACKOFF_BASE_MS` / `BACKOFF_MAX_MS` | `1000` / `60000` | espera exponencial entre tentativas |
+| `LOG_FORMAT` | `json` | `json` = uma linha de JSON por evento; `pretty` = texto legível para desenvolvimento |
 
 No `docker compose`: `API_HOST_PORT` (`3000`), `DB_HOST_PORT` (`5433`) e `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` (`nota` / `nota` / `nota_fiscal`). **Essas credenciais são apenas de desenvolvimento local**; o banco só escuta em `127.0.0.1`. Nenhum segredo está no repositório.
 
@@ -394,24 +422,26 @@ No `docker compose`: `API_HOST_PORT` (`3000`), `DB_HOST_PORT` (`5433`) e `POSTGR
 
 Este projeto foi feito com **Claude Code** (modelos Claude Opus 5.5 e Sonnet 5.5). Onde o trailer `Co-Authored-By` aparece no histórico, ele indica a coautoria da ferramenta.
 
-**Como foi usada.** Primeiro, uma análise e um plano **por escrito** (num documento fora do repositório), com as dúvidas respondidas antes de qualquer código. Depois, fases pequenas (infraestrutura, domínio, persistência, API, fila, consumidor, provedor simulado, revisão da suíte). O autor revisou e aprovou cada fase antes do commit.
+**Como foi usada.** Primeiro, uma análise e um plano **por escrito** (num documento fora do repositório), com as dúvidas respondidas antes de qualquer código. Depois, fases pequenas (infraestrutura, domínio, persistência, API, fila, consumidor, provedor simulado, revisão da suíte). O autor revisou e aprovou cada fase antes do commit. As regras de trabalho para agentes de IA neste repositório (arquitetura, invariantes, convenções e regras de teste) estão em [`AGENTS.md`](AGENTS.md); o `CLAUDE.md` apenas o importa.
 
 **O que a ferramenta gerou:** a maior parte do código e dos testes, os arquivos Docker, o desenho das tabelas, a primeira versão da documentação e deste README.
 
 **O que o autor decidiu:**
 - Prisma com SQL explícito; `POST` idempotente com `200`; estados finais imutáveis; DV módulo 11 na entrada e `cancelled` ausente rejeitando. As justificativas destas quatro decisões foram elaboradas pelo autor com apoio de IA.
 - O provedor simulado no `docker compose`.
-- A arquitetura: o autor questionou a primeira versão (serviços falando direto com o Prisma), comparou três caminhos, e escolheu o hexagonal enxuto; também perguntou por monolito × microsserviços.
 - O idioma (identificadores em inglês, só os três status em português) e commits em inglês.
 - Revisar a exposição de dados sensíveis, o que levou à varredura do repositório e a restringir a porta do banco a `127.0.0.1`.
 
-**O que a ferramenta errou e foi corrigido** (achado por testes e por testes de mutação, não por inspeção):
+**Como o resultado foi verificado, e o que a verificação encontrou.** A verificação não se apoiou em inspeção do código. Cada fase foi revisada e aprovada pelo autor antes do commit, e o resultado foi conferido com testes contra PostgreSQL real, **testes de mutação** (remover uma proteção de propósito e exigir que um teste falhe), uma simulação de **clone limpo** (instalar, testar e subir como um avaliador faria) e revisões específicas pedidas pelo autor: exposição de dados sensíveis, aderência do README ao enunciado e sinais de maturidade do repositório. Isso encontrou defeitos reais, introduzidos pela geração e todos corrigidos:
 - A justificativa de `POST` idempotente descrevia um *rollback* que não ocorre com `ON CONFLICT DO NOTHING` (o `INSERT` devolve zero linhas).
 - O `UPDATE … RETURNING` do PostgreSQL **não garante ordem**; um teste de ordem falhou e a consulta passou a reordenar o resultado.
 - Os testes e2e **rodavam arquivos em paralelo** apesar da configuração, e um apagava os dados do outro. Corrigido com um banco por arquivo.
 - Testes que **não detectavam** a remoção de proteções (`FOR UPDATE`, `SKIP LOCKED`) só foram descobertos quebrando a proteção de propósito; foram reescritos.
 - O agendador dos workers derrubaria o processo com uma exceção síncrona, e a **primeira correção estava errada** (deixaria todas as rodadas seguintes puladas para sempre); o teste continuou falhando e mostrou o erro.
-- Falhas intermitentes tiveram uma causa **ambiental** confirmada com medição: o relógio da VM saltando para trás (ver abaixo).
+- Falhas intermitentes tiveram uma causa **ambiental** confirmada com medição: o relógio da VM saltando para trás (ver *Solução de problemas*).
+- Num clone limpo, `npm test` **falhava**: o cliente do Prisma é gerado e não vai no git. Passou a ser gerado no `postinstall`.
+- O README afirmava "logs estruturados", mas os logs eram texto em várias linhas. Passaram a ser JSON, uma linha por evento.
+- O README foi ajustado para refletir o enunciado: a publicação é feita pelo relay (o request só registra a mensagem), o simulador roda no mesmo container, o `messageId` é uma adição justificada e cada item fora de escopo ganhou o motivo.
 
 ---
 
@@ -420,4 +450,5 @@ Este projeto foi feito com **Claude Code** (modelos Claude Opus 5.5 e Sonnet 5.5
 - **Porta ocupada:** `API_HOST_PORT=3001 DB_HOST_PORT=5434 docker compose up --build`.
 - **Os testes e2e falham logo na subida:** confira se o Docker está rodando (`docker ps`).
 - **Falha intermitente nos e2e em WSL2 ou em máquina virtual:** o relógio dessas máquinas pode **saltar para trás**; medido aqui, ~1,9 s a cada ~30 s. Se o salto cai entre gravar uma mensagem (que carimba `available_at = now()`) e pegá-la, a mensagem parece estar "no futuro" por ~2 s. Em produção isso seria só um atraso, sem perda nem duplicidade; nos testes é uma chance pequena de falha (estimada em 2 a 3% por rodada). Não foi escondida com *retry*. Rodar de novo costuma resolver; sincronizar o relógio da máquina pode ajudar (não foi verificado qual ajuste resolve no seu ambiente).
+- **Avisos `EBADENGINE` no `npm ci`:** em versões do Node 22 anteriores à 22.22, o npm avisa que `@angular-devkit/*` (usado pelo Nest CLI, só em desenvolvimento) prefere uma versão mais nova. São **avisos**, não erros: o projeto foi verificado no Node 22.16 (typecheck, lint, build e todos os testes). Atualizar o Node 22 elimina os avisos.
 - **Gerar um lockfile novo:** use o npm 11 (`npx npm@11 install`); o npm 10 que acompanha o Node 22 falha ao resolver a árvore (`Cannot read properties of null (reading 'edgesOut')`). Para instalar a partir do lockfile existente, o `npm ci` basta.

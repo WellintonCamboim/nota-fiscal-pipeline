@@ -25,6 +25,8 @@ services:
       PORT: 3000
       # Faz o papel do provedor externo (ver README). Desligado fora do compose.
       SIMULATED_PROVIDER: ${SIMULATED_PROVIDER:-true}
+      # json (uma linha por evento) ou pretty (legível, para olhar no terminal)
+      LOG_FORMAT: ${LOG_FORMAT:-json}
       DATABASE_URL: postgresql://${POSTGRES_USER:-nota}:${POSTGRES_PASSWORD:-nota}@db:5432/${POSTGRES_DB:-nota_fiscal}?schema=public
     ports:
       - "${API_HOST_PORT:-3000}:3000"

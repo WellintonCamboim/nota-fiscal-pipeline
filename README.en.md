@@ -2,16 +2,19 @@
 
 [Português](README.md) · **English**
 
-A service that receives the **access key** of a Brazilian invoice (*nota fiscal*, 44 digits), stores the invoice as incomplete, and asks an **external provider** to enrich it *through messages*. Only after the result comes back is the invoice approved or rejected. Built with Node.js, NestJS, TypeScript, PostgreSQL and Docker as the solution to a technical challenge (an entry and enrichment pipeline).
+A service that receives the **access key** of a Brazilian invoice (*nota fiscal*, 44 digits), stores the invoice as incomplete, and asks an **external provider** to enrich it *through messages*. Only after the result comes back is the invoice approved or rejected. Built with the requested stack (Node.js, NestJS, TypeScript, PostgreSQL and Docker) and **Prisma** as the ORM. It is the solution to a technical challenge: an entry and enrichment pipeline.
 
-- The client request **never calls the provider**: it stores the invoice and the outbound message in the **same transaction** (*transactional outbox*).
+- The client request **never calls the provider**: it stores the invoice and **records** the outbound message in the **same transaction** (*transactional outbox*); a *relay* publishes it to the queue right after. That is why a publishing failure neither loses the invoice nor approves it.
 - The provider's answer may arrive **more than once**: consumption is idempotent (*inbox* + state guard).
-- The queue is simulated in a **PostgreSQL table**, with redelivery, exponential backoff and a dead-letter state, behind a port that a real broker could replace.
+- The queue is simulated in a **PostgreSQL table**, with redelivery (proven by a test), exponential backoff and a dead-letter state, behind a port that a real broker could replace.
+
+**Stack:** Node.js 22, NestJS 12, TypeScript, PostgreSQL 17, Docker and Docker Compose (the requested ones) · **Prisma 7** (ORM; explicit SQL where database semantics matter) · Vitest, Testcontainers and supertest (tests).
 
 > The domain vocabulary comes from the challenge: *nota* = `Invoice`, *chave de acesso* = `accessKey`, and the three states stay in Portuguese (`ANALISE`, `APROVADA`, `REJEITADA`) because the challenge defines them. Human-readable texts returned by the API (error `message`, rejection reasons) are in Portuguese; the `code` fields are stable and in English.
 
 ## Contents
 
+- [Delivery checklist](#delivery-checklist)
 - [How to run](#how-to-run)
 - [How to run the tests](#how-to-run-the-tests)
 - [The invoice flow](#the-invoice-flow)
@@ -29,6 +32,25 @@ A service that receives the **access key** of a Brazilian invoice (*nota fiscal*
 
 ---
 
+## Delivery checklist
+
+What the challenge asks for and where to find it:
+
+| The challenge asks for | Where |
+|---|---|
+| README at the root: how to run and how to run the tests | [How to run](#how-to-run), [How to run the tests](#how-to-run-the-tests) |
+| The invoice flow | [The invoice flow](#the-invoice-flow) |
+| The contract of the two messages | [The contract of the two messages](#the-contract-of-the-two-messages) |
+| What was left out and why | [What was left out and why](#what-was-left-out-and-why) |
+| What the tool generated and what was corrected | [AI usage](#ai-usage) |
+| `docker compose` bringing up the API and PostgreSQL | `docker-compose.yml` and [How to run](#how-to-run) |
+| Automated tests of the rules (creation, approval, rejection, same key, same message twice) | [Tests](#tests) and [The challenge rules](#the-challenge-rules-and-where-they-are-enforced) |
+| Redelivery exists in a test | [Tests](#tests) (`message-queue.e2e`, `result-consumer.e2e`) |
+| Simulated provider, no real vendor | [Simulated provider](#simulated-provider) |
+| No secrets, tokens or `.env` with credentials | [Configuration](#configuration): `.env.example` holds local-only values; `.gitignore` blocks `.env` |
+
+---
+
 ## How to run
 
 **Requirements:** Docker with Docker Compose. Nothing else.
@@ -37,7 +59,7 @@ A service that receives the **access key** of a Brazilian invoice (*nota fiscal*
 docker compose up --build
 ```
 
-This starts PostgreSQL and the API (migrations are applied on startup) and turns on the **simulated provider**. The API is at `http://localhost:3000` and the database at `127.0.0.1:5433` (reachable only from the machine itself).
+This starts PostgreSQL and the API (migrations are applied on startup) and turns on the **simulated provider**. To start in the background and return the terminal only when everything is healthy: `docker compose up --build -d --wait`. The API is at `http://localhost:3000` and the database at `127.0.0.1:5433` (reachable only from the machine itself).
 
 If a port is taken, change it:
 
@@ -218,7 +240,7 @@ Brings the **same key**, the CNPJ, the amount, the date and whether the invoice 
 | `issueDate` | ISO-8601 **with offset** (`Z` or `±hh:mm`), a real date. |
 | `cancelled` | Boolean. **Missing also rejects**: "not cancelled" is never assumed. |
 
-**Idempotency.** The `messageId` is the consumer's deduplication key: the same message delivered again (the broker is *at-least-once*) does not change the invoice a second time.
+**Idempotency.** The challenge does not define an identifier for the message; `messageId` is the addition that makes "the same message" identifiable. It is the consumer's deduplication key: the same message delivered again (the broker is *at-least-once*) does not change the invoice a second time. If a provider resent the same result with a **new** `messageId`, the second line of defense would act: the invoice is already decided and the result is ignored.
 
 A **malformed message** (no UUID `messageId`, no `data.accessKey`, unexpected `type` or `version`) is different from an incomplete result: it cannot be processed or deduplicated, so it goes straight to the **dead-letter state** (`DEAD`) with the reason in `last_error`, touching no invoice. Missing or invalid `cnpj`, `amount`, `issueDate` or `cancelled`, on the other hand, are an **incomplete result** and reject the invoice.
 
@@ -262,6 +284,8 @@ Key errors (`400`), shaped as `{ "code": …, "message": … }`:
 ## Simulated provider
 
 The challenge asks to **simulate the provider by publishing the inbound message**, without integrating a real vendor. `SimulatedProvider` does it **only through the queue**, as an external process would: it consumes the outbound message and publishes the inbound one. The client request never calls it.
+
+> **Where it runs.** The challenge says the provider *is not part of your process*. Here the simulator is a separate *worker*, but it runs **inside the same container as the API** for simplicity; it communicates only through the queue (the `MessageQueue` port) and no other layer imports it (a rule checked by a test). Moving it to its own container would not require changing the other components' code.
 
 With `docker compose` it is already on (`SIMULATED_PROVIDER=true`); outside it, it is off. The **scenario** is chosen by the **last digit of the key's numeric code** (the digit right before the check digit), and the data comes from the key itself (CNPJ at positions 7 to 20, year and month at 3 to 6, amount derived from the invoice number). No randomness: the same key always gives the same result.
 
@@ -322,7 +346,7 @@ src/
 | **Database as the last line of defense:** format and state-consistency `CHECK`s | If the code is wrong, inconsistent data still cannot get in. Automated in tests. | Validation in code only |
 | **Tests against a real PostgreSQL** (Testcontainers) | R5, R6 and R7 depend on real constraints, transactions and locks; mocking the database proves none of that. | In-memory database / mocks |
 | **Simulated provider on in compose** | A reviewer sees the whole flow with just `curl`, without reading the tests. Off by default: no simulation in production by accident. | Simulate only in tests |
-| **Structured logs with named events** instead of metrics | Real observability is out of scope; the names (`invoice.approved`, `invoice.result.duplicate`…) can become counters without touching the domain. | Prometheus/OTel |
+| **Structured JSON logs (one line per event) with named events** instead of metrics | Real observability is out of scope; the names (`invoice.approved`, `invoice.result.duplicate`…) can become counters without touching the domain. `LOG_FORMAT=pretty` gives a readable format for development. | Prometheus/OTel |
 | **Language:** identifiers, database, API and commits in English; only `ANALISE`/`APROVADA`/`REJEITADA` in Portuguese; human-facing texts and docs in Portuguese | The challenge defines the three states; the rest follows code conventions. | All Portuguese or all English |
 
 Glossary challenge → code: *nota* = `Invoice`/`invoices`, access key = `accessKey`/`access_key`, amount = `amount`, issue date = `issueDate`, cancelled = `cancelled`, reason = `rejectionReason`, approval date = `approvedAt`.
@@ -331,7 +355,7 @@ Glossary challenge → code: *nota* = `Invoice`/`invoices`, access key = `access
 
 ## Tests
 
-They cover every rule and every required test, always against a real PostgreSQL in the e2e tests.
+They cover every rule and every required test, always against a real PostgreSQL in the e2e tests. The e2e files live in `test/*.e2e-spec.ts` (the names below omit the `-spec.ts` suffix) and the unit tests sit next to the code, in `src/**/*.spec.ts`.
 
 | Required by the challenge | Where it is proven |
 |---|---|
@@ -345,6 +369,7 @@ They cover every rule and every required test, always against a real PostgreSQL 
 | Database constraints | `database-constraints.e2e` (UNIQUE, CHECKs, foreign keys, inbox primary key) |
 | The pipeline running on its own | `scheduled-pipeline.e2e`: workers on; the client only does the `POST` |
 
+- **In the tests, the provider is simulated by publishing the inbound message** to the queue: the consumption tests publish it directly, and the pipeline tests use `SimulatedProvider`. No real vendor is integrated.
 - **Mutation tests (manual).** For each important protection (`ON CONFLICT`, `FOR UPDATE`, `SKIP LOCKED`, the inbox, the state guard, the single transaction, the `CHECK`s, the scheduler), the protection was **removed on purpose** and a test had to fail. When one did not, the test was rewritten until it did. This is how we know the tests protect something rather than merely pass.
 - **Time is simulated, with no `sleep`:** tests move `locked_until` and `available_at` in the database (a consumer that "dies", a delay that passes) and call the workers' `processBatch()`.
 - **Isolation:** each e2e file runs in its own database, cloned from a migrated template.
@@ -357,15 +382,17 @@ They cover every rule and every required test, always against a real PostgreSQL 
 **Out of the challenge's scope:** a real broker (RabbitMQ, SQS, Kafka), a real provider, real observability (metrics, tracing) and cloud. The queue is a table behind the `MessageQueue` port; replacing it means writing another adapter.
 
 **Conscious choices:**
-- Authentication, authorization, rate limiting and multi-tenancy.
-- Listing, pagination, OpenAPI/Swagger and versioning: only `POST /invoices`, `GET /invoices/:id` and `GET /health`.
-- Reprocessing the dead letters: the `DEAD` state exists and keeps the reason, but there is no tool to requeue.
-- Retention and cleanup of `outbox`, `queue_messages` and `processed_messages`.
-- Validating the **CNPJ** check digit and cross-checking the returned CNPJ against the one embedded in the key: only "14 digits" is checked.
-- Reopening an invoice rejected for incomplete data: dropped to keep the state machine simple (an explicit, audited endpoint would be the way).
-- Frontend: the exercise asks only for the service.
+- **Authentication, authorization, rate limiting and multi-tenancy:** the challenge does not ask for them and none of it changes the pipeline; in production they would sit at the edge (a gateway or a *guard*).
+- **Listing, pagination, OpenAPI/Swagger and versioning:** the exercise is the entry pipeline, not the API surface. Two endpoints (`POST /invoices` and `GET /invoices/:id`, plus `GET /health`) are enough to create an invoice and follow the flow.
+- **Reprocessing the dead letters:** it needs an operational tool and a product decision (who authorizes requeueing?). The `DEAD` state and the reason are already stored.
+- **Retention and cleanup of `outbox`, `queue_messages` and `processed_messages`:** they depend on a data policy (how long to keep things), which the challenge does not define. Without cleanup the tables only grow.
+- **Validating the CNPJ check digit and cross-checking the returned CNPJ against the one embedded in the key:** not asked for, and it would invent a business rule. Today only "14 digits" is checked; it would be a natural improvement.
+- **Reopening an invoice rejected for incomplete data:** the challenge only describes transitions out of `ANALISE`. Reopening would need new rules (arrival order, reverting an already communicated decision); an explicit, audited endpoint would be the way.
+- **Frontend:** the exercise asks only for the service.
 
 **Known limitations:**
+- Migrations are applied when the API container starts (`prisma migrate deploy`): simple for `docker compose`. In production it would be a separate step (a migration *job*), and the Prisma CLI would not need to ship in the final image.
+- **`npm audit`:** reports one high-severity advisory in a **production** dependency (a ReDoS in the `effect` library, used only by the Prisma CLI: `prisma` → `@prisma/config` → `effect`). Verified: neither the application code nor the generated client imports it, so it is not on any request path; the fix npm suggests (downgrading to Prisma 6) would be a regression. It stays as something to revisit on the next Prisma release. The other listed vulnerabilities come from development tooling.
 - The relay keeps a transaction open while publishing; with a slow external broker, locking row by row would be the right approach. It does not matter for a queue in the same database.
 - The outbox retries forever (waiting up to 60 s): losing an invoice's message would be worse. In production, alert on a high `attempts`.
 - Concurrency (`SKIP LOCKED`, locks) is proven with concurrent connections and deterministic lock tests, **not** with several real replicas of the application.
@@ -387,6 +414,7 @@ Application environment variables (all optional; see `.env.example`):
 | `QUEUE_VISIBILITY_TIMEOUT_MS` | `30000` | how long before an unacknowledged message is redelivered |
 | `QUEUE_MAX_ATTEMPTS` | `5` | deliveries before going to the dead-letter state |
 | `BACKOFF_BASE_MS` / `BACKOFF_MAX_MS` | `1000` / `60000` | exponential delay between attempts |
+| `LOG_FORMAT` | `json` | `json` = one JSON line per event; `pretty` = readable text for development |
 
 In `docker compose`: `API_HOST_PORT` (`3000`), `DB_HOST_PORT` (`5433`) and `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` (`nota` / `nota` / `nota_fiscal`). **These credentials are for local development only**; the database listens only on `127.0.0.1`. No secret is in the repository.
 
@@ -396,24 +424,26 @@ In `docker compose`: `API_HOST_PORT` (`3000`), `DB_HOST_PORT` (`5433`) and `POST
 
 This project was built with **Claude Code** (Claude Opus 5.5 and Sonnet 5.5 models). Where the `Co-Authored-By` trailer appears in the history, it indicates the tool's co-authorship.
 
-**How it was used.** First, a written analysis and plan (in a document outside the repository), with open questions answered before any code. Then small phases (infrastructure, domain, persistence, API, queue, consumer, simulated provider, test-suite review). The author reviewed and approved each phase before committing.
+**How it was used.** First, a written analysis and plan (in a document outside the repository), with open questions answered before any code. Then small phases (infrastructure, domain, persistence, API, queue, consumer, simulated provider, test-suite review). The author reviewed and approved each phase before committing. The working rules for AI agents in this repository (architecture, invariants, conventions and testing rules) are in [`AGENTS.md`](AGENTS.md); `CLAUDE.md` only imports it.
 
 **What the tool generated:** most of the code and tests, the Docker files, the table design, the first version of the documentation and of this README.
 
 **What the author decided:**
 - Prisma with explicit SQL; an idempotent `POST` with `200`; immutable final states; a modulo-11 check digit on input and a missing `cancelled` rejecting. The justifications for these four decisions were written by the author with AI support.
 - The simulated provider in `docker compose`.
-- The architecture: the author questioned the first version (services talking straight to Prisma), compared three paths, and chose lean hexagonal; also asked about monolith × microservices.
 - The language (identifiers in English, only the three states in Portuguese) and commits in English.
 - Reviewing the exposure of sensitive data, which led to a scan of the repository and to restricting the database port to `127.0.0.1`.
 
-**What the tool got wrong and was corrected** (found by tests and mutation tests, not by inspection):
+**How the result was verified, and what the verification found.** Verification did not rest on reading the code. Each phase was reviewed and approved by the author before the commit, and the result was checked with tests against a real PostgreSQL, **mutation tests** (removing a protection on purpose and requiring a test to fail), a **clean-clone** simulation (install, test and start the way a reviewer would) and specific reviews requested by the author: exposure of sensitive data, how well the README matches the challenge statement, and the repository's maturity signals. This found real defects, introduced by the generation and all fixed:
 - The justification for the idempotent `POST` described a *rollback* that does not happen with `ON CONFLICT DO NOTHING` (the `INSERT` returns zero rows).
 - PostgreSQL's `UPDATE … RETURNING` **does not guarantee order**; an ordering test failed and the query now reorders its result.
 - The e2e tests **ran files in parallel** despite the configuration, and one wiped another's data. Fixed with one database per file.
 - Tests that **did not detect** the removal of protections (`FOR UPDATE`, `SKIP LOCKED`) were only discovered by breaking the protection on purpose; they were rewritten.
 - The workers' scheduler would crash the process on a synchronous exception, and the **first fix was wrong** (it would skip every later round forever); the test kept failing and exposed the mistake.
-- Intermittent failures had an **environmental** cause, confirmed by measurement: the VM clock jumping backwards (see below).
+- Intermittent failures had an **environmental** cause, confirmed by measurement: the VM clock jumping backwards (see *Troubleshooting*).
+- On a clean clone, `npm test` **failed**: the Prisma client is generated and is not in git. It is now generated in `postinstall`.
+- The README claimed "structured logs", but the logs were multi-line text. They are now JSON, one line per event.
+- The README was adjusted to reflect the challenge statement: publishing is done by the relay (the request only records the message), the simulator runs in the same container, `messageId` is a justified addition, and every out-of-scope item now has its reason.
 
 ---
 
@@ -422,4 +452,5 @@ This project was built with **Claude Code** (Claude Opus 5.5 and Sonnet 5.5 mode
 - **Port already in use:** `API_HOST_PORT=3001 DB_HOST_PORT=5434 docker compose up --build`.
 - **e2e tests fail right at startup:** check that Docker is running (`docker ps`).
 - **Intermittent e2e failure on WSL2 or in a virtual machine:** the clock of such machines can **jump backwards**; measured here, ~1.9 s every ~30 s. If the jump falls between writing a message (which stamps `available_at = now()`) and picking it up, the message looks "in the future" for ~2 s. In production this would only be a delay, with no loss or duplication; in the tests it is a small chance of failure (estimated at 2 to 3% per run). It was not hidden with *retry*. Running again usually fixes it; synchronizing the machine clock may help (which adjustment works in your environment was not verified).
+- **`EBADENGINE` warnings on `npm ci`:** on Node 22 versions older than 22.22, npm warns that `@angular-devkit/*` (used by the Nest CLI, development only) prefers a newer version. They are **warnings**, not errors: the project was verified on Node 22.16 (typecheck, lint, build and all tests). Updating Node 22 removes the warnings.
 - **Generating a new lockfile:** use npm 11 (`npx npm@11 install`); the npm 10 bundled with Node 22 fails to resolve the tree (`Cannot read properties of null (reading 'edgesOut')`). To install from the existing lockfile, `npm ci` is enough.
