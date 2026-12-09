@@ -2,6 +2,8 @@
 
 [Português](README.md) · **English**
 
+[![CI](https://github.com/WellintonCamboim/nota-fiscal-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/WellintonCamboim/nota-fiscal-pipeline/actions/workflows/ci.yml)
+
 A service that receives the **access key** of a Brazilian invoice (*nota fiscal*, 44 digits), stores the invoice as incomplete, and asks an **external provider** to enrich it *through messages*. Only after the result comes back is the invoice approved or rejected. Built with the requested stack (Node.js, NestJS, TypeScript, PostgreSQL and Docker) and **Prisma** as the ORM. It is the solution to a technical challenge: an entry and enrichment pipeline.
 
 - The client request **never calls the provider**: it stores the invoice and **records** the outbound message in the **same transaction** (*transactional outbox*); a *relay* publishes it to the queue right after. That is why a publishing failure neither loses the invoice nor approves it.
@@ -140,6 +142,7 @@ npm run test:all     # unit + e2e
 | `npm run test:all` | both |
 | `npm run test:cov` / `npm run test:e2e:cov` | coverage (separate reports) |
 | `npm run typecheck && npm run lint && npm run build` | types, lint (type-aware) and build |
+| `npm run smoke` | with `docker compose` up: creates one invoice per [scenario](#simulated-provider) and checks the outcomes, over HTTP only (uses `curl` and `node`; `API_HOST_PORT` changes the port) |
 
 The e2e tests are quiet; to see the Nest logs: `E2E_LOGS=1 npm run test:e2e`. See also the note about the clock in [Troubleshooting](#troubleshooting).
 
@@ -373,6 +376,7 @@ They cover every rule and every required test, always against a real PostgreSQL 
 - **Mutation tests (manual).** For each important protection (`ON CONFLICT`, `FOR UPDATE`, `SKIP LOCKED`, the inbox, the state guard, the single transaction, the `CHECK`s, the scheduler), the protection was **removed on purpose** and a test had to fail. When one did not, the test was rewritten until it did. This is how we know the tests protect something rather than merely pass.
 - **Time is simulated, with no `sleep`:** tests move `locked_until` and `available_at` in the database (a consumer that "dies", a delay that passes) and call the workers' `processBatch()`.
 - **Isolation:** each e2e file runs in its own database, cloned from a migrated template.
+- **CI (GitHub Actions):** `.github/workflows/ci.yml` runs, on every push to `main` and on every pull request, three parallel jobs: types, lint, build and unit tests; the e2e tests (real PostgreSQL via Testcontainers); and `docker compose up` followed by `npm run smoke`. The workflow permissions are read-only.
 - **Architecture and documentation tests:** `src/architecture.spec.ts` (dependency rule) and `src/readme.spec.ts` (both READMEs have the same structure and the example keys are valid and cover the five scenarios).
 
 ---
@@ -396,7 +400,7 @@ They cover every rule and every required test, always against a real PostgreSQL 
 - The relay keeps a transaction open while publishing; with a slow external broker, locking row by row would be the right approach. It does not matter for a queue in the same database.
 - The outbox retries forever (waiting up to 60 s): losing an invoice's message would be worse. In production, alert on a high `attempts`.
 - Concurrency (`SKIP LOCKED`, locks) is proven with concurrent connections and deterministic lock tests, **not** with several real replicas of the application.
-- The e2e suite needs Docker, and `docker compose up` is verified manually, not by an automated test.
+- The e2e suite needs Docker. `docker compose up` is covered by a smoke test (`npm run smoke`, also run in CI) that checks the five scenarios, but it does not replace load or infrastructure-failure testing.
 
 ---
 
@@ -452,5 +456,5 @@ This project was built with **Claude Code** (Claude Opus 5.5 and Sonnet 5.5 mode
 - **Port already in use:** `API_HOST_PORT=3001 DB_HOST_PORT=5434 docker compose up --build`.
 - **e2e tests fail right at startup:** check that Docker is running (`docker ps`).
 - **Intermittent e2e failure on WSL2 or in a virtual machine:** the clock of such machines can **jump backwards**; measured here, ~1.9 s every ~30 s. If the jump falls between writing a message (which stamps `available_at = now()`) and picking it up, the message looks "in the future" for ~2 s. In production this would only be a delay, with no loss or duplication; in the tests it is a small chance of failure (estimated at 2 to 3% per run). It was not hidden with *retry*. Running again usually fixes it; synchronizing the machine clock may help (which adjustment works in your environment was not verified).
-- **`EBADENGINE` warnings on `npm ci`:** on Node 22 versions older than 22.22, npm warns that `@angular-devkit/*` (used by the Nest CLI, development only) prefers a newer version. They are **warnings**, not errors: the project was verified on Node 22.16 (typecheck, lint, build and all tests). Updating Node 22 removes the warnings.
+- **`EBADENGINE` warnings on `npm ci`:** on Node 22 versions older than 22.22, npm warns that some **development** tools declare a newer Node: `@angular-devkit/*` and `@nestjs/schematics` (from the Nest CLI), `testcontainers` (for the e2e tests) and `undici` (used by `testcontainers`). They are **warnings**, not errors, and none is a production dependency: the project was verified on Node 22.16 (typecheck, lint, build and all tests). Using the latest Node 22 removes the warnings.
 - **Generating a new lockfile:** use npm 11 (`npx npm@11 install`); the npm 10 bundled with Node 22 fails to resolve the tree (`Cannot read properties of null (reading 'edgesOut')`). To install from the existing lockfile, `npm ci` is enough.

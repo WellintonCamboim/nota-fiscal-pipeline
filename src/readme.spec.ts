@@ -152,7 +152,9 @@ describe('AGENTS.md e CLAUDE.md', () => {
 
   it('todo caminho do repositório citado entre crases existe', () => {
     const paths = [
-      ...agents.matchAll(/`((?:src|test|prisma)\/[A-Za-z0-9_./-]+)`/g),
+      ...agents.matchAll(
+        /`((?:src|test|prisma|scripts|\.github)\/[A-Za-z0-9_./-]+)`/g,
+      ),
       ...agents.matchAll(/`([A-Za-z0-9_-]+\.(?:md|yml|json)|\.env\.example)`/g),
     ].map((m) => m[1]);
 

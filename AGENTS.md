@@ -15,9 +15,10 @@ npm run test:e2e          # testes e2e contra um PostgreSQL real (precisa de Doc
 npm run test:all          # os dois
 npm run typecheck && npm run lint && npm run build
 docker compose up --build # API + PostgreSQL + provedor simulado (API :3000, banco 127.0.0.1:5433)
+npm run smoke             # com o compose no ar: cria uma nota de cada cenário e confere os desfechos (curl + node)
 ```
 
-Antes de dizer que uma mudança está pronta, rode `npm run typecheck && npm run lint && npm run test:all`.
+Antes de dizer que uma mudança está pronta, rode `npm run typecheck && npm run lint && npm run test:all`. O CI (`.github/workflows/ci.yml`) roda esses comandos mais o `npm run smoke`; se mudar um script, confira o workflow (o teste `src/ci.spec.ts` pega scripts que sumiram).
 
 ## Arquitetura (a regra é garantida por `src/architecture.spec.ts`)
 

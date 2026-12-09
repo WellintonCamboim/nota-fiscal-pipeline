@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# O CI só lê o código: nenhuma permissão de escrita é necessária.
+permissions:
+  contents: read
+
+# Um push novo cancela a execução anterior do mesmo ramo.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Tipos, lint, build e testes unitários
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test
+
+  e2e:
+    name: Testes e2e (PostgreSQL real, via Testcontainers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:e2e
+
+  compose:
+    name: docker compose + teste de fumaça
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Sobe a API e o PostgreSQL
+        run: docker compose up --build -d --wait
+      - name: Teste de fumaça (os 5 cenários, só por HTTP)
+        run: npm run smoke
+      - name: Logs dos containers (só se algo falhou)
+        if: failure()
+        run: docker compose logs
+      - name: Desmonta
+        if: always()
+        run: docker compose down -v

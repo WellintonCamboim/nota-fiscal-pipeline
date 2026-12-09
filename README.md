@@ -2,6 +2,8 @@
 
 **Português** · [English](README.en.md)
 
+[![CI](https://github.com/WellintonCamboim/nota-fiscal-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/WellintonCamboim/nota-fiscal-pipeline/actions/workflows/ci.yml)
+
 Serviço que recebe a **chave de acesso** de uma nota fiscal (44 dígitos), grava a nota incompleta e pede o enriquecimento a um **provedor externo** *por mensagens*. Só depois que o resultado volta a nota é aprovada ou rejeitada. Feito com a stack pedida (Node.js, NestJS, TypeScript, PostgreSQL e Docker) e **Prisma** como ORM. É a solução de um desafio técnico: um pipeline de entrada e enriquecimento.
 
 - O request do cliente **nunca chama o provedor**: grava a nota e **registra** a mensagem de ida na **mesma transação** (*transactional outbox*); um *relay* a publica na fila logo depois. Por isso uma falha ao publicar não perde a nota nem a aprova.
@@ -138,6 +140,7 @@ npm run test:all     # unitários + e2e
 | `npm run test:all` | os dois |
 | `npm run test:cov` / `npm run test:e2e:cov` | cobertura (relatórios separados) |
 | `npm run typecheck && npm run lint && npm run build` | tipos, lint (com regras de tipo) e build |
+| `npm run smoke` | com o `docker compose` no ar: cria uma nota de cada [cenário](#provedor-simulado) e confere os desfechos, só por HTTP (usa `curl` e `node`; `API_HOST_PORT` muda a porta) |
 
 Os e2e ficam silenciosos; para ver os logs do Nest: `E2E_LOGS=1 npm run test:e2e`. Veja também a nota sobre o relógio em [Solução de problemas](#solução-de-problemas).
 
@@ -371,6 +374,7 @@ Cobrem cada regra e cada teste exigido, sempre contra PostgreSQL real nos e2e. O
 - **Testes de mutação (manuais).** Para cada proteção importante (o `ON CONFLICT`, o `FOR UPDATE`, o `SKIP LOCKED`, a inbox, a guarda de estado, a transação única, os `CHECK`s, o agendador), a proteção foi **removida de propósito** e o teste precisava falhar. Quando algum não falhava, o teste foi reescrito até falhar. É assim que se sabe que os testes protegem algo, e não só passam.
 - **O tempo é simulado, sem `sleep`:** os testes movem `locked_until` e `available_at` no banco (consumidor que "morre", espera que passa) e chamam `processBatch()` dos workers.
 - **Isolamento:** cada arquivo e2e roda num banco próprio clonado de um modelo já migrado.
+- **CI (GitHub Actions):** `.github/workflows/ci.yml` roda, a cada push na `main` e em cada pull request, três jobs em paralelo: tipos, lint, build e unitários; os e2e (PostgreSQL real via Testcontainers); e o `docker compose up` seguido do `npm run smoke`. As permissões do workflow são só de leitura.
 - **Teste de arquitetura:** `src/architecture.spec.ts` (regra de dependência) e `src/readme.spec.ts` (os dois READMEs têm a mesma estrutura e as chaves de exemplo são válidas e cobrem os cinco cenários).
 
 ---
@@ -394,7 +398,7 @@ Cobrem cada regra e cada teste exigido, sempre contra PostgreSQL real nos e2e. O
 - O relay mantém uma transação aberta enquanto publica; com um broker externo lento, o certo seria travar linha a linha. Para uma fila no mesmo banco não pesa.
 - O outbox tenta para sempre (espera de até 60 s): perder a mensagem de uma nota seria pior. Em produção, alertar por `attempts` alto.
 - A concorrência (`SKIP LOCKED`, locks) está provada com conexões concorrentes e testes determinísticos de lock, **não** com várias réplicas reais da aplicação.
-- A suíte e2e exige Docker, e o `docker compose up` é verificado manualmente, não por teste automatizado.
+- A suíte e2e exige Docker. O `docker compose up` é coberto por um teste de fumaça (`npm run smoke`, também executado no CI), que confere os cinco cenários, mas não substitui testes de carga nem de falha de infraestrutura.
 
 ---
 
@@ -450,5 +454,5 @@ Este projeto foi feito com **Claude Code** (modelos Claude Opus 5.5 e Sonnet 5.5
 - **Porta ocupada:** `API_HOST_PORT=3001 DB_HOST_PORT=5434 docker compose up --build`.
 - **Os testes e2e falham logo na subida:** confira se o Docker está rodando (`docker ps`).
 - **Falha intermitente nos e2e em WSL2 ou em máquina virtual:** o relógio dessas máquinas pode **saltar para trás**; medido aqui, ~1,9 s a cada ~30 s. Se o salto cai entre gravar uma mensagem (que carimba `available_at = now()`) e pegá-la, a mensagem parece estar "no futuro" por ~2 s. Em produção isso seria só um atraso, sem perda nem duplicidade; nos testes é uma chance pequena de falha (estimada em 2 a 3% por rodada). Não foi escondida com *retry*. Rodar de novo costuma resolver; sincronizar o relógio da máquina pode ajudar (não foi verificado qual ajuste resolve no seu ambiente).
-- **Avisos `EBADENGINE` no `npm ci`:** em versões do Node 22 anteriores à 22.22, o npm avisa que `@angular-devkit/*` (usado pelo Nest CLI, só em desenvolvimento) prefere uma versão mais nova. São **avisos**, não erros: o projeto foi verificado no Node 22.16 (typecheck, lint, build e todos os testes). Atualizar o Node 22 elimina os avisos.
+- **Avisos `EBADENGINE` no `npm ci`:** em versões do Node 22 anteriores à 22.22, o npm avisa que algumas ferramentas **de desenvolvimento** declaram um Node mais novo: `@angular-devkit/*` e `@nestjs/schematics` (do Nest CLI), `testcontainers` (dos testes e2e) e `undici` (usado pelo `testcontainers`). São **avisos**, não erros, e nenhuma é dependência de produção: o projeto foi verificado no Node 22.16 (typecheck, lint, build e todos os testes). Usar o Node 22 mais recente elimina os avisos.
 - **Gerar um lockfile novo:** use o npm 11 (`npx npm@11 install`); o npm 10 que acompanha o Node 22 falha ao resolver a árvore (`Cannot read properties of null (reading 'edgesOut')`). Para instalar a partir do lockfile existente, o `npm ci` basta.
