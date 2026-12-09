@@ -7,6 +7,12 @@ export default defineConfig({
   test: {
     globals: true,
     root: './',
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.ts'],
+      exclude: ['src/generated/**', 'src/**/*.spec.ts', 'src/main.ts'],
+      reportsDirectory: 'coverage',
+    },
     include: ['**/*.spec.ts'],
   },
 });

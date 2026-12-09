@@ -1,6 +1,7 @@
 node_modules/
 dist/
 coverage/
+coverage-e2e/
 src/generated/
 .env
 .env.*

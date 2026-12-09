@@ -30,6 +30,9 @@ export async function createTestApp(): Promise<TestApp> {
     imports: [AppModule],
   }).compile();
   const app = moduleRef.createNestApplication();
+  // Testes silenciosos: o Nest loga os erros 500 que alguns testes provocam de propósito.
+  // Para depurar, rode com E2E_LOGS=1.
+  if (!process.env.E2E_LOGS) app.useLogger(false);
   await app.init();
   const closeApp = app.close.bind(app);
   app.close = async () => {

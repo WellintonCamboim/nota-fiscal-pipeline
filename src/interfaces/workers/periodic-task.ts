@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { describeError } from '../../application/describe-error.js';
 
 /**
  * Executa uma tarefa em intervalo fixo, sem sobreposição: se a rodada anterior
@@ -22,17 +23,23 @@ export class PeriodicTask {
     if (this.timer) return;
     this.timer = setInterval(() => {
       if (this.current) return;
-      this.current = this.run()
-        .then(() => undefined)
-        .catch((error: unknown) => {
+      // async: uma exceção síncrona de run() vira rejeição e cai no catch abaixo,
+      // em vez de escapar do setInterval e derrubar o processo.
+      // A limpeza fica num .then(): ele só roda DEPOIS da atribuição. Num finally
+      // dentro da função async, uma falha síncrona limparia `current` antes de ele
+      // ser atribuído e as rodadas seguintes seriam puladas para sempre.
+      this.current = (async () => {
+        try {
+          await this.run();
+        } catch (error) {
           this.logger.error({
             event: `${this.name}.failed`,
-            error: String(error),
+            error: describeError(error),
           });
-        })
-        .finally(() => {
-          this.current = undefined;
-        });
+        }
+      })().then(() => {
+        this.current = undefined;
+      });
     }, this.intervalMs);
   }
 
