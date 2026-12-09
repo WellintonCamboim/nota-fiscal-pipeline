@@ -1,8 +1,12 @@
+import { compactErrorText, redactSensitive } from './redact.js';
+
 /**
  * Texto curto e seguro de um erro desconhecido, para log e para `last_error`.
- * É chamado dentro de blocos `catch`, então **nunca pode lançar**: quem trata um erro
- * não pode criar outro (valores sem representação em JSON, objetos circulares e BigInt
- * já derrubaram implementações ingênuas).
+ *  - **Nunca lança**: é chamado dentro de blocos `catch`, e quem trata um erro não pode criar
+ *    outro (valores sem representação em JSON, objetos circulares e BigInt já derrubaram
+ *    implementações ingênuas).
+ *  - **Nunca carrega dados de negócio** (chave de acesso, CNPJ, linha de tabela) nem detalhes
+ *    internos (caminhos de arquivo e trechos de código dos erros do Prisma).
  */
 export function describeError(error: unknown): string {
   let text: string;
@@ -19,5 +23,5 @@ export function describeError(error: unknown): string {
       text = Object.prototype.toString.call(error);
     }
   }
-  return text.slice(0, 500);
+  return redactSensitive(compactErrorText(text)).slice(0, 500);
 }

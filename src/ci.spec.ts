@@ -98,6 +98,18 @@ describe('docker-compose.yml e Dockerfile: endurecimento', () => {
     expect(compose).toMatch(/"127\.0\.0\.1:\$\{DB_HOST_PORT:-5433\}:5432"/);
   });
 
+  it('os logs de cada serviço têm rotação (senão o Docker os guarda sem limite)', () => {
+    expect(compose).toMatch(
+      /x-logging: &logging\n\s+driver: json-file\n\s+options:\n\s+max-size: "10m"\n\s+max-file: "3"/,
+    );
+    const dbBlock = compose.slice(
+      compose.indexOf('\n  db:'),
+      compose.indexOf('\n  api:'),
+    );
+    expect(dbBlock).toContain('logging: *logging');
+    expect(apiBlock).toContain('logging: *logging');
+  });
+
   it('o processo da imagem não é root', () => {
     expect(dockerfile).toMatch(/^USER node$/m);
   });

@@ -102,6 +102,21 @@ describe('PeriodicTask', () => {
     },
   );
 
+  it('o erro que o laço registra não carrega chave de acesso nem CNPJ', async () => {
+    const key = '35241112345678000195550010000001011000000017';
+    const run = vi.fn().mockRejectedValue(new Error(`falha na nota ${key}`));
+    const task = new PeriodicTask('relay', INTERVAL, run);
+
+    task.start();
+    await vi.advanceTimersByTimeAsync(INTERVAL);
+
+    const logged = JSON.stringify(errorLog.mock.calls);
+    expect(logged).toContain('relay.failed');
+    expect(logged).not.toContain(key);
+    expect(logged).not.toContain('12345678000195');
+    await task.stop();
+  });
+
   it('uma exceção síncrona em run() também não derruba o processo', async () => {
     const run = vi
       .fn<() => Promise<unknown>>()

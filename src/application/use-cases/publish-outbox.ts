@@ -4,6 +4,7 @@ import { backoffMs } from '../backoff.js';
 import { describeError } from '../describe-error.js';
 import { MessageQueue } from '../ports/message-queue.js';
 import { UnitOfWork } from '../ports/unit-of-work.js';
+import { LogEvents } from '../log-events.js';
 
 export interface PublishResult {
   published: number;
@@ -61,7 +62,7 @@ export class PublishOutbox {
           });
           result.failed++;
           this.logger.warn({
-            event: 'outbox.publish_failed',
+            event: LogEvents.OUTBOX_PUBLISH_FAILED,
             messageId: entry.id,
             attempts,
             retryInMs,

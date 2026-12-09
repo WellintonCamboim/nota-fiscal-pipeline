@@ -103,3 +103,52 @@ describe('parseEnrichmentRequested', () => {
     expect(parseEnrichmentRequested(raw).ok).toBe(false);
   });
 });
+
+describe('motivos de mensagens malformadas: curtos e sem dados', () => {
+  const KEY = '35241112345678000195550010000001011000000017';
+
+  it.each([
+    [
+      'type',
+      {
+        messageId: randomUUID(),
+        type: `${KEY}${'x'.repeat(5_000)}`,
+        version: 1,
+        data: {},
+      },
+    ],
+    [
+      'version',
+      {
+        messageId: randomUUID(),
+        type: 'invoice.enrichment.completed',
+        version: `${KEY}\n${'y'.repeat(5_000)}`,
+        data: {},
+      },
+    ],
+  ])(
+    'um %s enorme e com a chave dentro não vaza nem estoura o motivo',
+    (_name, raw) => {
+      const parsed = parseEnrichmentCompleted(raw);
+
+      expect(parsed.ok).toBe(false);
+      if (parsed.ok) return;
+      expect(parsed.reason.length).toBeLessThan(120);
+      expect(parsed.reason).not.toContain(KEY);
+      expect(parsed.reason).not.toMatch(/[\n]/);
+    },
+  );
+
+  it('o mesmo vale para a mensagem de ida, do lado do provedor', () => {
+    const parsed = parseEnrichmentRequested({
+      messageId: randomUUID(),
+      type: `${KEY}${'x'.repeat(5_000)}`,
+      version: 1,
+    });
+
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.reason.length).toBeLessThan(120);
+    expect(parsed.reason).not.toContain(KEY);
+  });
+});

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { LogEvents } from './application/log-events.js';
 import { validateAccessKey } from './domain/access-key.js';
 import { scenarioFor, type Scenario } from './simulated-provider/scenarios.js';
 
@@ -215,5 +216,72 @@ describe('contrato de erros documentado', () => {
     };
 
     expect(codes('en')).toEqual(codes('pt'));
+  });
+});
+
+describe('observabilidade documentada', () => {
+  const section = (lang: 'pt' | 'en'): string => {
+    const text = docs[lang];
+    const start = text.indexOf(
+      lang === 'pt' ? '## Observabilidade' : '## Observability',
+    );
+    return text.slice(start, text.indexOf('\n## ', start + 5));
+  };
+  const events = Object.values(LogEvents) as string[];
+
+  it.each(languages)(
+    '[%s] o quadro de eventos documenta exatamente o catálogo do código',
+    (lang) => {
+      const text = section(lang);
+
+      for (const event of events) {
+        expect(text, `evento ${event}`).toContain(`\`${event}\``);
+      }
+      // E o contrário: nenhum evento citado que o código não tenha (evento removido, nome errado).
+      const cited = [
+        ...text.matchAll(
+          /`((?:invoice|outbox|provider|http|health)\.[a-z_.]+)`/g,
+        ),
+      ].map((m) => m[1]);
+      expect(cited.length).toBeGreaterThanOrEqual(events.length);
+      for (const event of new Set(cited)) {
+        expect(
+          events,
+          `evento citado "${event}" não existe em LogEvents`,
+        ).toContain(event);
+      }
+    },
+  );
+
+  it.each(languages)(
+    '[%s] os eventos `<worker>.failed` citados correspondem aos workers do código',
+    (lang) => {
+      const text = section(lang);
+      const workers = ['outbox-relay', 'result-consumer', 'simulated-provider'];
+      const code = [
+        'src/interfaces/workers/outbox-relay.ts',
+        'src/interfaces/workers/result-consumer.ts',
+        'src/simulated-provider/simulated-provider.ts',
+      ]
+        .map((file) => read(file))
+        .join('\n');
+
+      for (const worker of workers) {
+        expect(text, `${worker}.failed`).toContain(`\`${worker}.failed\``);
+        expect(code, `workerName '${worker}'`).toContain(
+          `workerName = '${worker}'`,
+        );
+      }
+    },
+  );
+
+  it('as consultas SQL do roteiro são as mesmas nos dois idiomas', () => {
+    const queries = (lang: 'pt' | 'en'): string[] =>
+      [...section(lang).matchAll(/```sql\n([\s\S]*?)```/g)].map((m) =>
+        m[1].trim(),
+      );
+
+    expect(queries('pt').length).toBeGreaterThanOrEqual(8);
+    expect(queries('en')).toEqual(queries('pt'));
   });
 });

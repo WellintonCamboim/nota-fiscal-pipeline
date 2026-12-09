@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { safeExcerpt } from '../redact.js';
 import { Topics } from './topics.js';
 
 /** Envelope comum às duas mensagens. `messageId` é a chave de idempotência do consumidor. */
@@ -104,12 +105,12 @@ export function parseEnrichmentCompleted(raw: unknown): ParseResult {
     return { ok: false, reason: "Campo 'messageId' ausente ou não é UUID" };
   }
   if (raw.type !== Topics.ENRICHMENT_COMPLETED) {
-    return { ok: false, reason: `Tipo inesperado: ${String(raw.type)}` };
+    return { ok: false, reason: `Tipo inesperado: ${safeExcerpt(raw.type)}` };
   }
   if (raw.version !== 1) {
     return {
       ok: false,
-      reason: `Versão não suportada: ${String(raw.version)}`,
+      reason: `Versão não suportada: ${safeExcerpt(raw.version)}`,
     };
   }
   if (!isObject(raw.data)) {
@@ -146,12 +147,12 @@ export function parseEnrichmentRequested(raw: unknown): ParseRequestResult {
     return { ok: false, reason: "Campo 'messageId' ausente ou não é UUID" };
   }
   if (raw.type !== Topics.ENRICHMENT_REQUESTED) {
-    return { ok: false, reason: `Tipo inesperado: ${String(raw.type)}` };
+    return { ok: false, reason: `Tipo inesperado: ${safeExcerpt(raw.type)}` };
   }
   if (raw.version !== 1) {
     return {
       ok: false,
-      reason: `Versão não suportada: ${String(raw.version)}`,
+      reason: `Versão não suportada: ${safeExcerpt(raw.version)}`,
     };
   }
   if (!isObject(raw.data)) return { ok: false, reason: "Campo 'data' ausente" };

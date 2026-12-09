@@ -7,6 +7,7 @@ import type { Invoice } from '../../domain/invoice.js';
 import { buildEnrichmentRequested } from '../messages/contracts.js';
 import { Topics } from '../messages/topics.js';
 import { UnitOfWork } from '../ports/unit-of-work.js';
+import { LogEvents } from '../log-events.js';
 
 export type CreateInvoiceResult =
   | { kind: 'invalid'; code: InvalidAccessKeyCode }
@@ -58,8 +59,8 @@ export class CreateInvoice {
       this.logger.log({
         event:
           result.kind === 'created'
-            ? 'invoice.created'
-            : 'invoice.post.idempotent_hit',
+            ? LogEvents.INVOICE_CREATED
+            : LogEvents.INVOICE_POST_IDEMPOTENT_HIT,
         invoiceId: result.invoice.id,
       });
     }

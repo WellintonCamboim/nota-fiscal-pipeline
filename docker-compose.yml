@@ -1,8 +1,17 @@
 # Credenciais abaixo são apenas de desenvolvimento local.
+
+# Rotação dos logs do container: sem isto o Docker guarda tudo, sem limite, no disco do host.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-nota}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nota}
@@ -21,6 +30,7 @@ services:
     build: .
     # Reinicia sozinha se o processo cair.
     restart: unless-stopped
+    logging: *logging
     # Endurecimento: sistema de arquivos somente leitura (só /tmp é gravável), sem
     # nenhuma capability do Linux e sem poder ganhar privilégios.
     read_only: true

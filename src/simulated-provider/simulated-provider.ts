@@ -7,9 +7,11 @@ import {
 } from '../application/messages/contracts.js';
 import { Topics } from '../application/messages/topics.js';
 import { MessageQueue } from '../application/ports/message-queue.js';
+import { maskAccessKey } from '../application/redact.js';
 import { AppConfig } from '../config/app-config.js';
 import { PeriodicWorker } from '../interfaces/workers/periodic-worker.js';
 import { resultFor, scenarioFor } from './scenarios.js';
+import { LogEvents } from '../application/log-events.js';
 
 export interface ProviderSummary {
   /** Requisições respondidas (pelo menos uma resposta publicada). */
@@ -65,7 +67,7 @@ export class SimulatedProvider extends PeriodicWorker {
       const parsed = parseEnrichmentRequested(request.payload);
       if (!parsed.ok) {
         this.logger.error({
-          event: 'provider.request.malformed',
+          event: LogEvents.PROVIDER_REQUEST_MALFORMED,
           reason: parsed.reason,
         });
         await this.queue.deadLetter(request.id, parsed.reason);
@@ -79,8 +81,8 @@ export class SimulatedProvider extends PeriodicWorker {
         if (scenario === 'silent') {
           summary.silent++;
           this.logger.log({
-            event: 'provider.request.ignored',
-            accessKey,
+            event: LogEvents.PROVIDER_REQUEST_IGNORED,
+            accessKey: maskAccessKey(accessKey),
             scenario,
           });
         } else {
@@ -91,7 +93,7 @@ export class SimulatedProvider extends PeriodicWorker {
       } catch (error) {
         summary.retried++;
         this.logger.warn({
-          event: 'provider.request.failed',
+          event: LogEvents.PROVIDER_REQUEST_FAILED,
           queueMessageId: request.id,
           error: describeError(error),
         });
@@ -127,8 +129,8 @@ export class SimulatedProvider extends PeriodicWorker {
       });
     }
     this.logger.log({
-      event: 'provider.replied',
-      accessKey,
+      event: LogEvents.PROVIDER_REPLIED,
+      accessKey: maskAccessKey(accessKey),
       scenario,
       messageId: replyId,
     });

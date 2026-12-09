@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { describeError } from '../../application/describe-error.js';
 import { PrismaService } from '../persistence/prisma.service.js';
+import { LogEvents } from '../../application/log-events.js';
 
 @Controller('health')
 export class HealthController {
@@ -20,7 +21,7 @@ export class HealthController {
       return { status: 'ok', database: 'up' };
     } catch (error) {
       this.logger.error({
-        event: 'health.database_unreachable',
+        event: LogEvents.HEALTH_DATABASE_UNREACHABLE,
         error: describeError(error),
       });
       // Mesmo contrato de erro do resto da API, com um código específico (útil a quem monitora).

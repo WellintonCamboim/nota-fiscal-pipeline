@@ -1,7 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { parseEnrichmentCompleted } from '../messages/contracts.js';
+import { maskAccessKey } from '../redact.js';
 import { Topics } from '../messages/topics.js';
 import { UnitOfWork } from '../ports/unit-of-work.js';
+import { LogEvents } from '../log-events.js';
 
 export type ProcessOutcome =
   | { outcome: 'approved' | 'rejected' }
@@ -34,7 +36,7 @@ export class ApplyEnrichmentResult {
     const parsed = parseEnrichmentCompleted(rawMessage);
     if (!parsed.ok) {
       this.logger.error({
-        event: 'invoice.result.malformed',
+        event: LogEvents.INVOICE_RESULT_MALFORMED,
         reason: parsed.reason,
       });
       return { outcome: 'malformed', reason: parsed.reason };
@@ -74,22 +76,28 @@ export class ApplyEnrichmentResult {
     const base = { messageId, invoiceId: applied.invoiceId };
     switch (applied.outcome) {
       case 'approved':
-        this.logger.log({ event: 'invoice.approved', ...base });
+        this.logger.log({ event: LogEvents.INVOICE_APPROVED, ...base });
         break;
       case 'rejected':
-        this.logger.log({ event: 'invoice.rejected', ...base });
+        this.logger.log({ event: LogEvents.INVOICE_REJECTED, ...base });
         break;
       case 'duplicate':
-        this.logger.debug({ event: 'invoice.result.duplicate', ...base });
+        this.logger.debug({
+          event: LogEvents.INVOICE_RESULT_DUPLICATE,
+          ...base,
+        });
         break;
       case 'already_decided':
-        this.logger.warn({ event: 'invoice.result.already_decided', ...base });
+        this.logger.warn({
+          event: LogEvents.INVOICE_RESULT_ALREADY_DECIDED,
+          ...base,
+        });
         break;
       case 'unknown_key':
         this.logger.warn({
-          event: 'invoice.result.unknown_key',
+          event: LogEvents.INVOICE_RESULT_UNKNOWN_KEY,
           messageId,
-          accessKey,
+          accessKey: maskAccessKey(accessKey),
         });
         break;
     }

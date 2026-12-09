@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { describeError } from '../../application/describe-error.js';
+import { redactSensitive } from '../../application/redact.js';
+import { LogEvents } from '../../application/log-events.js';
 
 /** Corpo de todo erro da API: um código estável (inglês) e um texto para humanos (português). */
 export interface ErrorBody {
@@ -72,9 +74,13 @@ export class HttpErrorFilter implements ExceptionFilter {
 
     if (status >= 500) {
       this.logger.error({
-        event: 'http.unhandled_error',
+        event: LogEvents.HTTP_UNHANDLED_ERROR,
         error: describeError(exception),
-        stack: exception instanceof Error ? exception.stack : undefined,
+        // A stack pode repetir a mensagem do erro: também passa pela redação.
+        stack:
+          exception instanceof Error && exception.stack
+            ? redactSensitive(exception.stack)
+            : undefined,
       });
     }
     host.switchToHttp().getResponse<Response>().status(status).json(body);

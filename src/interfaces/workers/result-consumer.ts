@@ -8,6 +8,7 @@ import {
 } from '../../application/use-cases/apply-enrichment-result.js';
 import { AppConfig } from '../../config/app-config.js';
 import { PeriodicWorker } from './periodic-worker.js';
+import { LogEvents } from '../../application/log-events.js';
 
 export type ConsumerSummary = Partial<
   Record<ProcessOutcome['outcome'], number>
@@ -55,7 +56,7 @@ export class ResultConsumer extends PeriodicWorker {
       } catch (error) {
         summary.retried++;
         this.logger.warn({
-          event: 'invoice.result.processing_failed',
+          event: LogEvents.INVOICE_RESULT_PROCESSING_FAILED,
           queueMessageId: message.id,
           attempts: message.attempts,
           error: describeError(error),
