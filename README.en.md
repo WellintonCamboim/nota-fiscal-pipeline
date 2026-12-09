@@ -71,6 +71,8 @@ If a port is taken, change it:
 API_HOST_PORT=3001 DB_HOST_PORT=5434 docker compose up --build
 ```
 
+You do not need to create a `.env`, install Node or run `npm install`: `docker compose` ships defaults for everything, and the image installs and builds the project itself. (`cp .env.example .env` is only for changing a value.)
+
 Check that it is up:
 
 ```bash
@@ -438,7 +440,7 @@ They cover every rule and every required test, always against a real PostgreSQL 
 - **Time is simulated, with no `sleep`:** tests move `locked_until` and `available_at` in the database (a consumer that "dies", a delay that passes) and call the workers' `processBatch()`.
 - **Isolation:** each e2e file runs in its own database, cloned from a migrated template.
 - **CI (GitHub Actions):** `.github/workflows/ci.yml` runs, on every push to `main` and on every pull request, three parallel jobs: types, lint, build and unit tests; the e2e tests (real PostgreSQL via Testcontainers); and `docker compose up` followed by `npm run smoke`. The workflow permissions are read-only.
-- **Architecture and documentation tests:** `src/architecture.spec.ts` (dependency rule) and `src/readme.spec.ts` (both READMEs have the same structure and the example keys are valid and cover the five scenarios).
+- **Architecture and documentation tests:** `src/architecture.spec.ts` (dependency rule), `src/readme.spec.ts` (both READMEs have the same structure and the example keys are valid and cover the five scenarios) and, for the API, `src/openapi.spec.ts` and `test/openapi-contract.e2e-spec.ts` (the OpenAPI spec is valid, and every example in it is run against the real API).
 
 ---
 
@@ -448,7 +450,7 @@ They cover every rule and every required test, always against a real PostgreSQL 
 
 **Conscious choices:**
 - **Authentication, authorization, rate limiting and multi-tenancy:** the challenge does not ask for them and none of it changes the pipeline; in production they would sit at the edge (a gateway or a *guard*).
-- **Listing, pagination, OpenAPI/Swagger and versioning:** the exercise is the entry pipeline, not the API surface. Two endpoints (`POST /invoices` and `GET /invoices/:id`, plus `GET /health`) are enough to create an invoice and follow the flow.
+- **Listing, pagination and API versioning:** the exercise is the entry pipeline, not the API surface. Two endpoints (`POST /invoices` and `GET /invoices/:id`, plus `GET /health`) are enough to create an invoice and follow the flow.
 - **Reprocessing the dead letters:** it needs an operational tool and a product decision (who authorizes requeueing?). The `DEAD` state and the reason are already stored.
 - **Retention and cleanup of `outbox`, `queue_messages` and `processed_messages`:** they depend on a data policy (how long to keep things), which the challenge does not define. Without cleanup the tables only grow.
 - **Validating the CNPJ check digit and cross-checking the returned CNPJ against the one embedded in the key:** not asked for, and it would invent a business rule. Today only "14 digits" is checked; it would be a natural improvement.
@@ -492,7 +494,7 @@ This project was built with **Claude Code** (Claude Opus 5.5 and Sonnet 5.5 mode
 
 **How it was used.** First, a written analysis and plan (in a document outside the repository), with open questions answered before any code. Then small phases (infrastructure, domain, persistence, API, queue, consumer, simulated provider, test-suite review). The author reviewed and approved each phase before committing. The working rules for AI agents in this repository (architecture, invariants, conventions and testing rules) are in [`AGENTS.md`](AGENTS.md); `CLAUDE.md` only imports it.
 
-**What the tool generated:** most of the code and tests, the Docker files, the table design, the first version of the documentation and of this README.
+**What the tool generated:** most of the code and tests, the Docker files, the table design, the first version of the documentation (including the OpenAPI spec) and of this README.
 
 **What the author decided:**
 - Prisma with explicit SQL; an idempotent `POST` with `200`; immutable final states; a modulo-11 check digit on input and a missing `cancelled` rejecting. The justifications for these four decisions were written by the author with AI support.
@@ -500,7 +502,7 @@ This project was built with **Claude Code** (Claude Opus 5.5 and Sonnet 5.5 mode
 - The language (identifiers in English, only the three states in Portuguese) and commits in English.
 - Reviewing the exposure of sensitive data, which led to a scan of the repository and to restricting the database port to `127.0.0.1`.
 
-**How the result was verified, and what the verification found.** Verification did not rest on reading the code. Each phase was reviewed and approved by the author before the commit, and the result was checked with tests against a real PostgreSQL, **mutation tests** (removing a protection on purpose and requiring a test to fail), a **clean-clone** simulation (install, test and start the way a reviewer would) and specific reviews requested by the author: exposure of sensitive data, how well the README matches the challenge statement, and the repository's maturity signals. This found real defects, introduced by the generation and all fixed:
+**How the result was verified, and what the verification found.** Verification did not rest on reading the code. Each phase was reviewed and approved by the author before the commit, and the result was checked with tests against a real PostgreSQL, **mutation tests** (removing a protection on purpose and requiring a test to fail), a **clean-clone** simulation (install, test and start the way a reviewer would) and specific reviews requested by the author: exposure of sensitive data, how well the README matches the challenge statement, and a general review of the repository. This found real defects, introduced by the generation and all fixed:
 - The justification for the idempotent `POST` described a *rollback* that does not happen with `ON CONFLICT DO NOTHING` (the `INSERT` returns zero rows).
 - PostgreSQL's `UPDATE … RETURNING` **does not guarantee order**; an ordering test failed and the query now reorders its result.
 - The e2e tests **ran files in parallel** despite the configuration, and one wiped another's data. Fixed with one database per file.
@@ -508,6 +510,7 @@ This project was built with **Claude Code** (Claude Opus 5.5 and Sonnet 5.5 mode
 - The workers' scheduler would crash the process on a synchronous exception, and the **first fix was wrong** (it would skip every later round forever); the test kept failing and exposed the mistake.
 - Intermittent failures had an **environmental** cause, confirmed by measurement: the VM clock jumping backwards (see *Troubleshooting*).
 - On a clean clone, `npm test` **failed**: the Prisma client is generated and is not in git. It is now generated in `postinstall`.
+- When cloning the repository from GitHub like a reviewer, `.env.example` (which `docker compose` reads on its own) had the simulated provider and the documentation turned **off**: anyone who copied it would see the invoice stuck in `ANALISE`. The values were fixed and a test now guards them.
 - The README claimed "structured logs", but the logs were multi-line text. They are now JSON, one line per event.
 - The README was adjusted to reflect the challenge statement: publishing is done by the relay (the request only records the message), the simulator runs in the same container, `messageId` is a justified addition, and every out-of-scope item now has its reason.
 
